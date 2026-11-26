@@ -53,6 +53,19 @@ function parseSaccoNumber(cells: string[]) {
   return ''
 }
 
+function parseStatementDescription(cells: string[]) {
+  for (const cell of cells) {
+    if (!cell || parseStatementDate(cell)) continue
+    const description = cell
+      .replace(/[A-Za-z]+\s*\/\s*\d+/g, '')
+      .replace(/^(?:Ksh\.?|KES|\$)?\s*[\d,]+(?:\.\d{1,2})?$/i, '')
+      .replace(/^[\s,;:/-]+|[\s,;:/-]+$/g, '')
+      .trim()
+    if (description) return description
+  }
+  return ''
+}
+
 interface BulkImportPanelProps {
   onImported: () => Promise<void>
 }
@@ -121,7 +134,7 @@ export function BulkImportPanel({ onImported }: BulkImportPanelProps) {
               fullName: '',
               entryType: kind === 'savings' ? 'deposit' : '',
               amount,
-              description: kind === 'savings' ? 'Savings' : 'Loan repayment',
+              description: parseStatementDescription(row) || (kind === 'savings' ? 'Savings' : 'Loan repayment'),
               date,
               loanReference: '',
             }]

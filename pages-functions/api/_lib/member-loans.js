@@ -177,7 +177,89 @@ async function memberLoanApplications(request, session, env) {
   ])
   return json({ items: items.results, total: count.total, page, pageSize })
 }
+
+async function requireSignatory(session, env) {
+  const member = await env.DB.prepare(`
+    SELECT full_name AS fullName, member_role AS memberRole, account_status AS accountStatus
+    FROM members WHERE id = ?
+  `).bind(session.memberId).first()
+  if (!member || member.accountStatus !== 'approved' || member.memberRole !== 'signatory') {
+    throw new ApiError('This function is only available to approved SACCO signatories.', 403)
+  }
+  return member
+}
+
+async function signatoryLoanApplications(session, env) {
+  await requireSignatory(session, env)
+  const applications = await env.DB.prepare(`
+    SELECT a.id, a.requested_amount AS requestedAmount,
+      a.repayment_months AS repaymentMonths, a.purpose, a.applied_at AS appliedAt,
+      m.full_name AS memberName, approval.signature_name AS signatureName,
+      approval.signed_at AS signedAt
+    FROM loan_applications a
+    JOIN members m ON m.id = a.member_id
+    LEFT JOIN loan_application_signatory_approvals approval
+      ON approval.application_id = a.id AND approval.signatory_member_id = ?
+    WHERE a.status = 'approved'
+    ORDER BY a.applied_at ASC, a.id ASC
+  `).bind(session.memberId).all()
+  return json({ applications: applications.results })
+}
+
+async function authorizeLoanApplication(request, session, env, applicationId) {
+  const member = await requireSignatory(session, env)
+  const body = await readJson(request)
+  if (body.electronicSignature !== true) {
+    throw new ApiError('Confirm your electronic signature to authorize this loan.')
+  }
+
+  const signatureName = standardizeName(member.fullName)
+  const result = await env.DB.prepare(`
+    INSERT INTO loan_application_signatory_approvals (
+      application_id, signatory_member_id, signature_name
+    )
+    SELECT a.id, m.id, ?
+    FROM loan_applications a JOIN members m ON m.id = ?
+    WHERE a.id = ? AND a.status = 'approved'
+      AND m.member_role = 'signatory' AND m.account_status = 'approved'
+    ON CONFLICT(application_id, signatory_member_id) DO NOTHING
+  `).bind(signatureName, session.memberId, applicationId).run()
+  if (!result.meta.changes) {
+    const application = await env.DB.prepare(`
+      SELECT a.status, m.member_role AS memberRole, m.account_status AS accountStatus,
+        EXISTS (
+          SELECT 1 FROM loan_application_signatory_approvals approval
+          WHERE approval.application_id = a.id AND approval.signatory_member_id = m.id
+        ) AS alreadyAuthorized
+      FROM loan_applications a JOIN members m ON m.id = ?
+      WHERE a.id = ?
+    `).bind(session.memberId, applicationId).first()
+    if (!application) throw new ApiError('Loan application was not found.', 404)
+    if (application.memberRole !== 'signatory' || application.accountStatus !== 'approved') {
+      throw new ApiError('This function is only available to approved SACCO signatories.', 403)
+    }
+    if (application.status !== 'approved') {
+      throw new ApiError('Only loans approved by the SACCO administrator can be authorized.', 409)
+    }
+    if (application.alreadyAuthorized) {
+      throw new ApiError('You have already authorized this loan application.', 409)
+    }
+    throw new ApiError('Could not authorize this loan application. Please try again.', 409)
+  }
+  return json({
+    message: 'Loan application authorized and electronically signed.',
+    signatureName,
+  }, 201)
+}
+
 export async function handleMemberLoans(path, request, session, env) {
+  if (path === '/member/signatory/loan-applications' && request.method === 'GET') {
+    return signatoryLoanApplications(session, env)
+  }
+  const signatoryApproval = path.match(/^\/member\/signatory\/loan-applications\/(\d+)\/authorize$/)
+  if (signatoryApproval && request.method === 'POST') {
+    return authorizeLoanApplication(request, session, env, Number(signatoryApproval[1]))
+  }
   if (path === '/member/loan-applications' && request.method === 'GET') {
     return memberLoanApplications(request, session, env)
   }

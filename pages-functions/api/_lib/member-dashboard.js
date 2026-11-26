@@ -19,7 +19,7 @@ export async function getMemberBorrowingCapacity(env, memberId) {
 export async function memberDashboard(session, env) {
   const memberId = session.memberId
   const member = await env.DB.prepare(`
-    SELECT national_id, full_name,
+    SELECT national_id, full_name, member_role AS memberRole,
       bank_name AS bankName, bank_branch AS bankBranch,
       bank_account_name AS bankAccountName, bank_account_number AS bankAccountNumber,
       bank_two_name AS bankTwoName, bank_two_branch AS bankTwoBranch,
@@ -67,6 +67,7 @@ export async function memberDashboard(session, env) {
       id: memberId,
       national_id: member.national_id,
       full_name: member.full_name,
+      memberRole: member.memberRole,
       bankAccounts: [
         {
           id: 'primary',

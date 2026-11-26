@@ -32,7 +32,8 @@ export async function importRows(request, session, db, kind) {
       return { saccoNumber, fullName, nationalId, rowNumber }
     }
     const amount = Math.round(Number(row?.amount) * 100) / 100
-    const description = typeof row?.description === 'string' ? row.description.trim() : ''
+    const importedDescription = typeof row?.description === 'string' ? row.description.trim() : ''
+    const description = importedDescription || (kind === 'savings' ? 'Savings' : 'Loan repayment')
     if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) {
       throw new ApiError(`Row ${rowNumber}: amount must be greater than zero.`)
     }
@@ -165,7 +166,7 @@ export async function importRows(request, session, db, kind) {
       statements.push(db.prepare(`
         INSERT INTO savings_transactions (member_id, entry_type, amount, description, occurred_at)
         VALUES (?, 'deposit', ?, ?, ?)
-      `).bind(row.memberId, row.amount, 'Savings', `${row.date} 12:00:00`))
+      `).bind(row.memberId, row.amount, row.description, `${row.date} 12:00:00`))
       continue
     }
     repaymentCount += 1
@@ -187,8 +188,8 @@ export async function importRows(request, session, db, kind) {
       unallocated = Math.max(0, Math.round((unallocated - allocation) * 100) / 100)
       statements.push(db.prepare(`
         INSERT INTO loan_repayments (loan_id, admin_id, amount, description, paid_at)
-        VALUES (?, ?, ?, 'Loan repayment', ?)
-      `).bind(loan.id, session.adminId, allocation, `${row.date} 12:00:00`))
+        VALUES (?, ?, ?, ?, ?)
+      `).bind(loan.id, session.adminId, allocation, row.description, `${row.date} 12:00:00`))
       statements.push(db.prepare(`
         UPDATE member_loans SET outstanding_balance = ?, status = ? WHERE id = ?
       `).bind(loan.balance, loan.balance === 0 ? 'paid' : 'active', loan.id))
@@ -198,8 +199,8 @@ export async function importRows(request, session, db, kind) {
       statements.push(db.prepare(`
         INSERT INTO unallocated_loan_payments (
           member_id, admin_id, amount, remaining_amount, description, paid_at
-        ) VALUES (?, ?, ?, ?, 'Loan repayment', ?)
-      `).bind(row.memberId, session.adminId, unallocated, unallocated, `${row.date} 12:00:00`))
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `).bind(row.memberId, session.adminId, unallocated, unallocated, row.description, `${row.date} 12:00:00`))
     }
   }
   try {

@@ -1,6 +1,7 @@
-import { useState, type Dispatch, type FormEventHandler, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type FormEventHandler, type SetStateAction } from 'react'
 import { Check, CheckCircle2, Clock, Pencil, Printer, X, XCircle } from 'lucide-react'
-import type { AdminLoanApplication, AdminMember } from '../../../types'
+import type { AdminLoanApplication, AdminMember, LoanSignatoryApproval } from '../../../types'
+import { readJsonResponse, requestErrorMessage } from '../../../networkErrors'
 import { LoanEditForm } from './LoanEditForm'
 import { LoanDocumentSheet } from './LoanDocumentSheet'
 
@@ -48,6 +49,10 @@ export function LoanDocumentModal({
   const [isPrinting, setIsPrinting] = useState(false)
   const [hashVerification, setHashVerification] = useState('')
   const [chequeNumber, setChequeNumber] = useState('')
+  const [signatoryApprovals, setSignatoryApprovals] = useState<LoanSignatoryApproval[]>([])
+  const [signatoryApprovalsLoading, setSignatoryApprovalsLoading] = useState(true)
+  const [signatoryApprovalsError, setSignatoryApprovalsError] = useState('')
+  const signatoryApprovalRequestId = useRef(0)
 
   const requestedAmount = Number(application.requestedAmount) || 0
   const repaymentMonths = Number(application.repaymentMonths) || 1
@@ -59,6 +64,53 @@ export function LoanDocumentModal({
   const appNumber = String(application.id).padStart(5, '0')
   const refCode = application.disbursedLoanReference || `MAG-LN-2026-${appNumber}`
   const isAdminIssued = !application.electronicSignatureName && !application.electronicallySignedAt
+
+  const requestSignatoryApprovals = useCallback(async () => {
+    const response = await fetch(`/api/admin/loan-applications/${application.id}/signatory-approvals`)
+    const result = await readJsonResponse<{ approvals: LoanSignatoryApproval[]; error?: string }>(response)
+    if (!response.ok) throw new Error(result.error ?? 'Could not load signatory approvals.')
+    return result.approvals
+  }, [application.id])
+
+  useEffect(() => {
+    let active = true
+    const requestId = ++signatoryApprovalRequestId.current
+    void requestSignatoryApprovals()
+      .then((approvals) => {
+        if (active && requestId === signatoryApprovalRequestId.current) {
+          setSignatoryApprovals(approvals)
+          setSignatoryApprovalsError('')
+        }
+      })
+      .catch((error: unknown) => {
+        if (active && requestId === signatoryApprovalRequestId.current) {
+          setSignatoryApprovalsError(requestErrorMessage(error, 'Could not load signatory approvals.'))
+        }
+      })
+      .finally(() => {
+        if (active && requestId === signatoryApprovalRequestId.current) setSignatoryApprovalsLoading(false)
+      })
+    return () => { active = false }
+  }, [requestSignatoryApprovals])
+
+  async function loadSignatoryApprovals() {
+    const requestId = ++signatoryApprovalRequestId.current
+    setSignatoryApprovalsLoading(true)
+    setSignatoryApprovalsError('')
+    try {
+      const approvals = await requestSignatoryApprovals()
+      if (requestId !== signatoryApprovalRequestId.current) return null
+      setSignatoryApprovals(approvals)
+      return approvals
+    } catch (error) {
+      if (requestId === signatoryApprovalRequestId.current) {
+        setSignatoryApprovalsError(requestErrorMessage(error, 'Could not load signatory approvals.'))
+      }
+      return null
+    } finally {
+      if (requestId === signatoryApprovalRequestId.current) setSignatoryApprovalsLoading(false)
+    }
+  }
 
   async function verifyHash() {
     setHashVerification('Verifying…')
@@ -76,6 +128,8 @@ export function LoanDocumentModal({
     setIsPrinting(true)
     const originalTitle = document.title
     try {
+      const approvals = await loadSignatoryApprovals()
+      if (!approvals) return
       const sanitizedName = application.fullName.trim().replace(/\s+/g, '_')
       document.title = `${isAdminIssued ? 'Loan_Record' : 'Loan_Application'}_${appNumber}_${sanitizedName}`
       await new Promise((resolve) => setTimeout(resolve, 80))
@@ -159,7 +213,7 @@ export function LoanDocumentModal({
                   type="button"
                   className="action-btn-print"
                   onClick={() => void handlePrint()}
-                  disabled={isPrinting}
+                  disabled={isPrinting || signatoryApprovalsLoading || Boolean(signatoryApprovalsError)}
                   title="Print or save as high-resolution PDF"
                 >
                   <Printer size={15} />
@@ -189,6 +243,14 @@ export function LoanDocumentModal({
           </div>
         </header>
         {hashVerification && <div className="admin-banner-alert" role="status">{hashVerification}</div>}
+        {signatoryApprovalsError && (
+          <div className="admin-banner-alert" role="alert">
+            {signatoryApprovalsError}
+            <button type="button" className="action-btn-edit" onClick={() => void loadSignatoryApprovals()}>
+              Retry loading signatures
+            </button>
+          </div>
+        )}
 
         {application.status === 'pending' && !isEditing && (
           <div className="loan-modal-cheque-entry">
@@ -225,6 +287,7 @@ export function LoanDocumentModal({
               application={application}
               member={member}
               signatories={signatories}
+              signatoryApprovals={signatoryApprovals}
               refCode={refCode}
               requestedAmount={requestedAmount}
               repaymentMonths={repaymentMonths}

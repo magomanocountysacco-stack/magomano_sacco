@@ -8,6 +8,7 @@ export interface DashboardData {
     id?: number
     national_id: string
     full_name: string
+    memberRole: 'member' | 'signatory'
     bankAccounts: {
       id: 'primary' | 'secondary'
       bankName: string
@@ -140,6 +141,24 @@ export interface MemberLoanApplication {
   disbursedAt: string | null
   disbursedLoanReference: string | null
   disbursementMessage: string
+}
+
+export interface LoanSignatoryApproval {
+  id: number
+  signatoryMemberId: number | null
+  signatureName: string
+  signedAt: string
+}
+
+export interface SignatoryLoanApplication {
+  id: number
+  requestedAmount: number
+  repaymentMonths: number
+  purpose: string
+  appliedAt: string
+  memberName: string
+  signatureName: string | null
+  signedAt: string | null
 }
 
 export interface AdminMember {
@@ -337,4 +356,4 @@ export interface AdminNotification {
 
 export type AdminView = 'overview' | 'members' | 'authorizations' | 'loans' | 'repayments' | 'savings' | 'charges' | 'notifications' | 'bulk' | 'terms'
 export type AuthMode = 'login' | 'register' | 'admin-login'
-export type MemberView = 'overview' | 'apply-loan' | 'loan-status' | 'savings' | 'activity' | 'account-info' | 'change-password' | 'terms'
+export type MemberView = 'overview' | 'apply-loan' | 'loan-status' | 'signatory-loans' | 'savings' | 'activity' | 'account-info' | 'change-password' | 'terms'
