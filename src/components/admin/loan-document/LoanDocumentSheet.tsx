@@ -1,4 +1,4 @@
-import type { AdminLoanApplication, AdminMember } from '../../../types'
+import type { AdminLoanApplication, AdminMember, LoanSignatoryApproval } from '../../../types'
 import { DocLetterhead } from './DocLetterhead'
 import { DocMemberSection } from './DocMemberSection'
 import { DocFacilitySection } from './DocFacilitySection'
@@ -10,6 +10,7 @@ interface LoanDocumentSheetProps {
   application: AdminLoanApplication
   member?: AdminMember
   signatories: AdminMember[]
+  signatoryApprovals: LoanSignatoryApproval[]
   refCode: string
   requestedAmount: number
   repaymentMonths: number
@@ -22,6 +23,7 @@ export function LoanDocumentSheet({
   application,
   member,
   signatories,
+  signatoryApprovals,
   refCode,
   requestedAmount,
   repaymentMonths,
@@ -43,7 +45,7 @@ export function LoanDocumentSheet({
           monthlyInstallment={monthlyInstallment}
         />
         <DocDeclarationSection application={application} />
-        <DocSignatoriesSection signatories={signatories} />
+        <DocSignatoriesSection signatories={signatories} approvals={signatoryApprovals} />
         <DocFooter refCode={refCode} securityHash={application.securityHash} />
       </article>
     </div>

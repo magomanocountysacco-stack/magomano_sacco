@@ -98,3 +98,10 @@
   border-color: rgb(255 113 113 / 52%);
   background: rgb(147 0 10 / 34%);
 }
+.signatory-authorizations-section { max-width: 860px; }
+.signatory-authorization-card > p { color: var(--rt-text-muted); }
+.signatory-authorization-card > p strong { color: var(--rt-text); }
+.signatory-authorization-action { display: grid; gap: 12px; margin-top: 16px; }
+.signatory-authorization-action .loan-electronic-consent { color: var(--rt-text-muted); }
+.signatory-authorization-action .loan-electronic-consent input { accent-color: var(--rt-orange); }
+.signatory-authorization-action .submit-button { justify-self: start; }

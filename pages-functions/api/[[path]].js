@@ -37,7 +37,9 @@ export async function onRequest(context) {
 
     // Check the authenticated account revision before serving a conditional GET.
     let etag = null
-    if (request.method === 'GET' && (path.startsWith('/member/') || path.startsWith('/admin/'))) {
+    if (request.method === 'GET'
+      && (path.startsWith('/member/') || path.startsWith('/admin/'))
+      && !path.startsWith('/member/signatory/')) {
       const session = await currentSession(request, env)
       if (session?.role === 'member' && path.startsWith('/member/')) {
         const revision = await env.DB.prepare(

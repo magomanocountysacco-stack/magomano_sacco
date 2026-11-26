@@ -19,7 +19,8 @@ import { MemberLoanStatusView } from './views/MemberLoanStatusView'
 import { MemberOverviewView } from './views/MemberOverviewView'
 import { readJsonResponse, requestErrorMessage } from '../../networkErrors'
 import { useMobileBackHandler } from '../../hooks/useMobileBackHandler'
-import { Activity, House, PiggyBank, UserRound, WalletCards } from 'lucide-react'
+import { Activity, BadgeCheck, House, PiggyBank, UserRound, WalletCards } from 'lucide-react'
+import { MemberSignatoryLoansView } from './views/MemberSignatoryLoansView'
 
 export interface MemberPortalProps {
   dashboard: DashboardData
@@ -260,6 +261,7 @@ export function MemberPortal({
       )}
       <MemberHeader
         firstName={firstName}
+        isSignatory={dashboard.member.memberRole === 'signatory'}
         view={view}
         setView={setView}
         menuOpen={menuOpen}
@@ -300,6 +302,8 @@ export function MemberPortal({
         />
       ) : view === 'account-info' ? (
         <MemberAccountInfoPage />
+      ) : view === 'signatory-loans' && dashboard.member.memberRole === 'signatory' ? (
+        <MemberSignatoryLoansView fullName={dashboard.member.full_name} />
       ) : view === 'change-password' ? (
         <MemberChangePasswordPage />
       ) : view === 'terms' ? (
@@ -311,7 +315,7 @@ export function MemberPortal({
           setApplicationsPage={setApplicationsPage}
         />
       )}
-      <nav className="member-bottom-nav" aria-label="Member navigation">
+      <nav className={`member-bottom-nav ${dashboard.member.memberRole === 'signatory' ? 'is-signatory' : ''}`} aria-label="Member navigation">
         <button
           type="button"
           className={view === 'overview' ? 'is-active' : ''}
@@ -328,6 +332,16 @@ export function MemberPortal({
         >
           <WalletCards size={19} /><span>Loans</span>
         </button>
+        {dashboard.member.memberRole === 'signatory' && (
+          <button
+            type="button"
+            className={view === 'signatory-loans' ? 'is-active' : ''}
+            aria-current={view === 'signatory-loans' ? 'page' : undefined}
+            onClick={() => setView('signatory-loans')}
+          >
+            <BadgeCheck size={19} /><span>Authorize</span>
+          </button>
+        )}
         <button
           type="button"
           className={view === 'savings' ? 'is-active' : ''}

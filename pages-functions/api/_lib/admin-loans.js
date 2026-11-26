@@ -128,6 +128,22 @@ export async function handleAdminLoans(path, request, session, db) {
     return json({ applications: applications.results })
   }
 
+  const signatoryApprovals = path.match(/^\/admin\/loan-applications\/(\d+)\/signatory-approvals$/)
+  if (signatoryApprovals && method === 'GET') {
+    const applicationId = Number(signatoryApprovals[1])
+    const application = await db.prepare('SELECT id FROM loan_applications WHERE id = ?')
+      .bind(applicationId).first()
+    if (!application) throw new ApiError('Loan application was not found.', 404)
+    const approvals = await db.prepare(`
+      SELECT id, signatory_member_id AS signatoryMemberId,
+        signature_name AS signatureName, signed_at AS signedAt
+      FROM loan_application_signatory_approvals
+      WHERE application_id = ?
+      ORDER BY signed_at ASC, id ASC
+    `).bind(applicationId).all()
+    return json({ approvals: approvals.results })
+  }
+
   const verifyHash = path.match(/^\/admin\/loan-applications\/(\d+)\/verify-hash$/)
   if (verifyHash && method === 'POST') {
     const application = await db.prepare(`SELECT id, member_id AS memberId,

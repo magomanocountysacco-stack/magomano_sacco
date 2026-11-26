@@ -1,10 +1,11 @@
 import type { Dispatch, SetStateAction } from 'react'
-import { Activity, Clock3, FileText, HandCoins, KeyRound, LogOut, Menu, PiggyBank, RefreshCw, UserRound, Wallet, X } from 'lucide-react'
+import { Activity, BadgeCheck, Clock3, FileText, HandCoins, KeyRound, LogOut, Menu, PiggyBank, RefreshCw, UserRound, Wallet, X } from 'lucide-react'
 import type { MemberView } from '../../types'
 import countyLogo from '../../../Logo.webp'
 
 interface MemberHeaderProps {
   firstName: string
+  isSignatory: boolean
   view: MemberView
   setView: Dispatch<SetStateAction<MemberView>>
   menuOpen: boolean
@@ -17,6 +18,7 @@ interface MemberHeaderProps {
 
 export function MemberHeader({
   firstName,
+  isSignatory,
   view,
   setView,
   menuOpen,
@@ -60,6 +62,16 @@ export function MemberHeader({
         >
           <Clock3 size={17} /> Loan application status
         </button>
+        {isSignatory && (
+          <button
+            type="button"
+            aria-current={view === 'signatory-loans' ? 'page' : undefined}
+            className={view === 'signatory-loans' ? 'active' : ''}
+            onClick={() => setView('signatory-loans')}
+          >
+            <BadgeCheck size={17} /> Authorize loans
+          </button>
+        )}
         <button
           type="button"
           aria-current={view === 'savings' ? 'page' : undefined}
@@ -137,6 +149,11 @@ export function MemberHeader({
             <button type="button" aria-current={view === 'loan-status' ? 'page' : undefined} onClick={() => { setView('loan-status'); setMenuOpen(false) }}>
               <Clock3 size={17} /> Loan application status
             </button>
+            {isSignatory && (
+              <button type="button" aria-current={view === 'signatory-loans' ? 'page' : undefined} onClick={() => { setView('signatory-loans'); setMenuOpen(false) }}>
+                <BadgeCheck size={17} /> Authorize approved loans
+              </button>
+            )}
             <button type="button" aria-current={view === 'savings' ? 'page' : undefined} onClick={() => { setView('savings'); setMenuOpen(false) }}>
               <PiggyBank size={17} /> Savings
             </button>

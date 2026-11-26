@@ -7,6 +7,8 @@ import { handleMemberPushSubscribe } from './push-notifications.js'
 export async function handleMember(path, request, env) {
   const isContactDelete = /^\/member\/contacts\/\d+$/.test(path) && request.method === 'DELETE'
   if (path !== '/member/dashboard' && path !== '/member/loan-applications'
+    && path !== '/member/signatory/loan-applications'
+    && !/^\/member\/signatory\/loan-applications\/\d+\/authorize$/.test(path)
     && path !== '/member/transactions' && path !== '/member/contacts'
     && path !== '/member/profile' && path !== '/member/profile/pending'
     && path !== '/member/password' && path !== '/member/terms'

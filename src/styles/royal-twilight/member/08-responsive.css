@@ -29,6 +29,7 @@
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
   }
+  .member-bottom-nav.is-signatory { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .member-bottom-nav button {
     display: flex;
     min-width: 0;
