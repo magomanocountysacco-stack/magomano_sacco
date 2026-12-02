@@ -1,27 +1,52 @@
 @media print {
   @page {
     size: A4 portrait;
-    margin: 12mm 14mm;
+    margin: 8mm 12mm;
   }
 
   html,
   body {
     width: 100% !important;
     height: auto !important;
-    min-height: auto !important;
+    min-height: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
+    zoom: 1 !important;
     background: #ffffff !important;
     color: #0f172a !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
-  /* Hide everything except the document and its ancestor wrappers */
-  body * {
-    visibility: hidden !important;
+  /* When LoanDocumentModal is open, completely remove background portal UI from print layout
+     so invisible tables/views do not generate blank pages before or after the A4 sheet. */
+  :is(body, #root, .admin-root-layout, .mobile-admin-root-layout):has(.official-loan-document) > :not(.loan-modal-overlay):not(:has(.official-loan-document)),
+  body.loan-document-modal-open #root > :not(.admin-root-layout):not(.mobile-admin-root-layout),
+  body.loan-document-modal-open .admin-root-layout > :not(.loan-modal-overlay),
+  body.loan-document-modal-open .mobile-admin-root-layout > :not(.loan-modal-overlay) {
+    display: none !important;
   }
 
+  :is(#root, .admin-root-layout, .mobile-admin-root-layout):has(.official-loan-document),
+  body.loan-document-modal-open #root,
+  body.loan-document-modal-open .admin-root-layout,
+  body.loan-document-modal-open .mobile-admin-root-layout {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    background-image: none !important;
+  }
+
+  /* Keep document visible even when sibling print stylesheets apply body * { visibility: hidden } */
   .loan-modal-overlay,
   .loan-modal-container,
   .loan-modal-body,
@@ -29,9 +54,11 @@
   .official-loan-document,
   .official-loan-document * {
     visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
-  /* Strip dark chrome off every wrapper layer */
+  /* Strip modal chrome off every wrapper layer */
   .loan-modal-overlay {
     position: static !important;
     inset: auto !important;
@@ -49,6 +76,7 @@
     z-index: auto !important;
     width: 100% !important;
     height: auto !important;
+    min-height: 0 !important;
     max-height: none !important;
   }
 
@@ -57,6 +85,7 @@
     width: 100% !important;
     max-width: none !important;
     height: auto !important;
+    min-height: 0 !important;
     max-height: none !important;
     border: none !important;
     box-shadow: none !important;
@@ -80,12 +109,14 @@
 
   .loan-modal-body,
   .loan-sheet-wrapper {
+    width: 100% !important;
     padding: 0 !important;
     margin: 0 !important;
     background: #ffffff !important;
     background-color: #ffffff !important;
     overflow: visible !important;
     height: auto !important;
+    min-height: 0 !important;
     max-height: none !important;
     display: block !important;
     position: static !important;
@@ -95,25 +126,94 @@
     justify-content: unset !important;
   }
 
-  /* The A4 document itself */
+  /* The A4 document itself: fill the 281mm printable height inside 8mm top/bottom @page margins */
   .official-loan-document {
+    box-sizing: border-box !important;
     width: 100% !important;
     max-width: none !important;
     min-width: 0 !important;
-    min-height: 0 !important;
+    min-height: 274mm !important;
     height: auto !important;
     margin: 0 !important;
-    padding: 12mm 0 10mm !important;
+    padding: 0 !important;
     box-shadow: none !important;
     border: none !important;
     border-radius: 0 !important;
     display: flex !important;
     flex-direction: column !important;
     justify-content: space-between !important;
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
     background: #ffffff !important;
     background-color: #ffffff !important;
     overflow: visible !important;
+  }
+
+  /* Compact vertical rhythm slightly in print so all sections + signatures + footer stay on 1 crisp A4 page */
+  .official-loan-document .doc-letterhead {
+    gap: 6mm;
+    padding-bottom: 3mm;
+  }
+
+  .official-loan-document .doc-org-name {
+    font-size: 14.5pt;
+  }
+
+  .official-loan-document .doc-banner-strip {
+    margin: 2.5mm 0 3mm;
+    padding: 2mm 3.5mm;
+  }
+
+  .official-loan-document .doc-section {
+    margin-bottom: 2.5mm;
+  }
+
+  .official-loan-document .doc-member-field {
+    min-height: 9.5mm;
+    padding: 1.4mm 2.5mm;
+  }
+
+  .official-loan-document .doc-calc-row {
+    gap: 3mm;
+    padding: 2mm 3mm;
+  }
+
+  .official-loan-document .calc-k {
+    font-size: 7pt;
+  }
+
+  .official-loan-document .calc-v {
+    font-size: 8.5pt;
+    white-space: nowrap;
+  }
+
+  .official-loan-document .declaration-signature-card {
+    padding: 2.2mm 3.2mm;
+  }
+
+  .official-loan-document .signatory-block {
+    min-height: 27mm;
+    padding: 2.4mm 3mm;
+  }
+
+  .official-loan-document .signatory-signing-zone {
+    min-height: 12mm;
+    margin: 0.8mm 0 1.2mm;
+  }
+
+  .official-loan-document .signatory-signing-zone .dancing-signature {
+    font-size: 18pt;
+  }
+
+  .official-loan-document .doc-footer {
+    margin-top: auto !important;
+    padding-top: 2.2mm;
+  }
+
+  .doc-letterhead,
+  .doc-banner-strip,
+  .doc-section,
+  .signatory-block,
+  .doc-footer {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

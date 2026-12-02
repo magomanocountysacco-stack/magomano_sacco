@@ -37,9 +37,11 @@ export async function handleAdminOverview(path, request, session, db) {
       throw new ApiError('Choose a member for this message.')
     }
     if (targetType === 'member') {
-      const placeholders = targetMemberIds.map(() => '?').join(', ')
-      const members = await db.prepare(`SELECT id FROM members WHERE account_status = 'approved' AND id IN (${placeholders})`)
-        .bind(...targetMemberIds).all()
+      const members = await db.prepare(`
+        SELECT id FROM members
+        WHERE account_status = 'approved'
+          AND id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
+      `).bind(JSON.stringify(targetMemberIds)).all()
       if (members.results.length !== targetMemberIds.length) throw new ApiError('Choose approved members for this message.')
     }
     const result = await db.prepare(`
@@ -59,10 +61,21 @@ export async function handleAdminOverview(path, request, session, db) {
     const messageId = Number(popupMessage[1])
     const body = await readJson(request)
     if (typeof body.active !== 'boolean') throw new ApiError('Choose whether this member message is active.')
-    const result = await db.prepare(`
-      UPDATE member_popup_messages SET active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
-    `).bind(body.active ? 1 : 0, messageId).run()
-    if (!result.meta.changes) throw new ApiError('Member message was not found.', 404)
+    const existing = await db.prepare('SELECT target_type AS targetType FROM member_popup_messages WHERE id = ?')
+      .bind(messageId).first()
+    if (!existing) throw new ApiError('Member message was not found.', 404)
+    const statements = [
+      db.prepare('UPDATE member_popup_messages SET active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+        .bind(body.active ? 1 : 0, messageId),
+      db.prepare('UPDATE sync_revisions SET revision = revision + 1 WHERE id = 1'),
+    ]
+    if (existing.targetType === 'member') {
+      statements.push(db.prepare(`
+        UPDATE member_sync_revisions SET revision = revision + 1
+        WHERE member_id IN (SELECT member_id FROM member_popup_message_recipients WHERE message_id = ?)
+      `).bind(messageId))
+    }
+    await db.batch(statements)
     return json({ message: body.active ? 'Member message activated.' : 'Member message deactivated.' })
   }
 
@@ -215,7 +228,8 @@ export async function handleAdminOverview(path, request, session, db) {
       params.push(filters.status)
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
-    const afterIdValue = Number(url.searchParams.get('afterId'))
+    const rawAfterId = url.searchParams.get('afterId')
+    const afterIdValue = rawAfterId !== null && rawAfterId.trim() !== '' ? Number(rawAfterId) : Number.NaN
     const canDeltaSync = page === 1 && Number.isInteger(afterIdValue) && afterIdValue >= 0 && definition.idColumn && definition.table
     if (canDeltaSync) {
       const latest = await db.prepare(`SELECT COALESCE(MAX(id), 0) AS latestId FROM ${definition.table}`).first()

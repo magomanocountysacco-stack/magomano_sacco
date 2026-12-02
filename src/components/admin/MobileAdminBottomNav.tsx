@@ -24,7 +24,7 @@ export function MobileAdminBottomNav({
   onOpenMore,
 }: MobileAdminBottomNavProps) {
   const isLedgerActive = currentView === 'repayments' || currentView === 'savings'
-  const isMoreActive = currentView === 'charges' || currentView === 'bulk' || currentView === 'terms'
+  const isMoreActive = ['authorizations', 'charges', 'notifications', 'polls', 'bulk', 'terms'].includes(currentView)
 
   return (
     <nav className="mobile-admin-bottom-nav" aria-label="Quick admin navigation">

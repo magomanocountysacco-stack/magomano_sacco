@@ -73,6 +73,18 @@ export function LoanDocumentModal({
   }, [application.id])
 
   useEffect(() => {
+    const className = 'loan-document-modal-open'
+    if (isEditing) {
+      document.body.classList.remove(className)
+    } else {
+      document.body.classList.add(className)
+    }
+    return () => {
+      document.body.classList.remove(className)
+    }
+  }, [isEditing])
+
+  useEffect(() => {
     let active = true
     const requestId = ++signatoryApprovalRequestId.current
     void requestSignatoryApprovals()

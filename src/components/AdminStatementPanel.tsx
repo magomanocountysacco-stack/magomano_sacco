@@ -93,9 +93,6 @@ export function AdminStatementPanel({ type, title, refreshKey, onRecordsChanged 
     if (filters.from) params.set('from', filters.from)
     if (filters.to) params.set('to', filters.to)
     if (filters.status) params.set('status', filters.status)
-    if (page === 1 && cached && ['savings', 'repayments', 'dividends'].includes(type)) {
-      params.set('afterId', String(cached.latestId))
-    }
     if (cached) {
       setItems(cached.items)
       setTotal(cached.total)
@@ -103,17 +100,10 @@ export function AdminStatementPanel({ type, title, refreshKey, onRecordsChanged 
     } else setLoading(true)
     fetch(`/api/admin/statements?${params}`)
       .then(async (response) => {
-        const result = await readJsonResponse<{ items?: StatementRow[]; total?: number; latestId?: number; delta?: boolean; error?: string }>(response)
+        const result = await readJsonResponse<{ items?: StatementRow[]; total?: number; latestId?: number; error?: string }>(response)
         if (!response.ok) throw new Error(result.error ?? 'Could not load this statement.')
         if (active) {
-          let nextItems = result.items ?? []
-          if (result.delta && cached) {
-            const byId = new Map([...cached.items, ...nextItems].map((item) => [String(item.id), item]))
-            const dateKey = ({ savings: 'occurredAt', repayments: 'paidAt', dividends: 'paidAt' } as const)[type as 'savings' | 'repayments' | 'dividends']
-            nextItems = [...byId.values()].sort((left, right) =>
-              String(right[dateKey] ?? '').localeCompare(String(left[dateKey] ?? '')) || Number(right.id) - Number(left.id),
-            ).slice(0, 10)
-          }
+          const nextItems = result.items ?? []
           const nextCache = { items: nextItems, total: result.total ?? 0, latestId: result.latestId ?? cached?.latestId ?? 0 }
           writeStatementCache(key, nextCache)
           setItems(nextItems)
@@ -152,7 +142,7 @@ export function AdminStatementPanel({ type, title, refreshKey, onRecordsChanged 
   async function saveEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!editingRow) return
-    if (!window.confirm(`Save changes to this ${type === 'savings' ? 'savings' : 'dividend'} record?`)) return
+    if (!window.confirm(`Save changes to this ${type === 'savings' ? 'savings' : type === 'repayments' ? 'repayment' : 'dividend'} record?`)) return
     setSavingEdit(true)
     setEditError('')
     try {

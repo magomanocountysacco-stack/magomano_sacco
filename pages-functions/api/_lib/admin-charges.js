@@ -37,8 +37,8 @@ export async function handleAdminCharges(path, request, session, db) {
   if (!description || description.length > 160) {
     throw new ApiError('Charge description must be 1 to 160 characters.')
   }
-  if (!Number.isFinite(amount) || amount <= 0 || Math.round(amount * 100) / 100 <= 0) {
-    throw new ApiError('Enter a charge amount of at least 0.01.')
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000 || Math.round(amount * 100) / 100 <= 0) {
+    throw new ApiError('Enter a charge amount between 0.01 and 1,000,000,000.')
   }
   if (!['individual', 'group', 'all'].includes(targetType)) {
     throw new ApiError('Choose an individual member, a selected group, or all members.')
@@ -55,8 +55,8 @@ export async function handleAdminCharges(path, request, session, db) {
   let targetSql = ''
   const targetParams = []
   if (targetType !== 'all') {
-    targetSql = `AND m.id IN (${memberIds.map(() => '?').join(', ')})`
-    targetParams.push(...memberIds)
+    targetSql = 'AND m.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))'
+    targetParams.push(JSON.stringify(memberIds))
   }
   const targetCount = await db.prepare(`
     SELECT COUNT(*) AS total FROM members m
@@ -68,7 +68,8 @@ export async function handleAdminCharges(path, request, session, db) {
   if (Number(targetCount.total) === 0) throw new ApiError('There are no approved members in this audience.')
 
   const roundedAmount = Math.round(amount * 100) / 100
-  const requestKey = crypto.randomUUID()
+  const rawKey = typeof body.requestKey === 'string' ? body.requestKey.trim() : ''
+  const requestKey = rawKey.length >= 8 && rawKey.length <= 80 ? rawKey : crypto.randomUUID()
   const statements = [
     db.prepare(`
       INSERT INTO admin_charges (request_key, description, amount, target_type, created_by)
@@ -92,8 +93,24 @@ export async function handleAdminCharges(path, request, session, db) {
       JOIN admin_charges c ON c.id = a.charge_id
       WHERE c.request_key = ? AND a.status = 'applied'
     `).bind(requestKey),
+    db.prepare('UPDATE sync_revisions SET revision = revision + 1 WHERE id = 1'),
+    db.prepare(`
+      UPDATE member_sync_revisions SET revision = revision + 1
+      WHERE member_id IN (
+        SELECT a.member_id FROM admin_charge_applications a
+        JOIN admin_charges c ON c.id = a.charge_id
+        WHERE c.request_key = ?
+      )
+    `).bind(requestKey),
   ]
-  await db.batch(statements)
+  try {
+    await db.batch(statements)
+  } catch (error) {
+    if (String(error).includes('UNIQUE constraint failed')) {
+      throw new ApiError('This charge request has already been processed.', 409)
+    }
+    throw error
+  }
   const counts = await db.prepare(`
     SELECT
       SUM(CASE WHEN status = 'applied' THEN 1 ELSE 0 END) AS applied,

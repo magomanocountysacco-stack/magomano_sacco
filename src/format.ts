@@ -5,7 +5,10 @@ export const currency = new Intl.NumberFormat('en-KE', {
 })
 
 export function formatDate(value: string) {
-  const date = new Date(`${value.replace(' ', 'T')}Z`)
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
+    ? value
+    : `${value.replace(' ', 'T')}Z`
+  const date = new Date(normalized)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-KE', {
     day: 'numeric',
     month: 'short',

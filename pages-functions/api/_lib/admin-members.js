@@ -8,6 +8,10 @@ export async function handleAdminMembers(path, request, session, db) {
     const memberId = Number(passwordReset[1])
     const member = await db.prepare('SELECT id FROM members WHERE id = ?').bind(memberId).first()
     if (!member) throw new ApiError('Member account was not found.', 404)
+    const linkedAdmin = await db.prepare('SELECT id FROM admins WHERE member_id = ?').bind(memberId).first()
+    if (linkedAdmin && session.adminRole !== 'superadmin') {
+      throw new ApiError('Only the super administrator can reset an administrator password.', 403)
+    }
     const salt = randomBytes(16).toString('hex')
     const passwordHash = hashPassword('1234', salt)
     await db.batch([
@@ -196,6 +200,7 @@ export async function handleAdminMembers(path, request, session, db) {
       throw new ApiError('Choose a valid marital status.')
     }
     const altPhoneNumber = typeof body.altPhoneNumber === 'string' ? body.altPhoneNumber.trim() : ''
+    if (altPhoneNumber.length > 32) throw new ApiError('Alternative phone number must be 32 characters or fewer.')
     if (values.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)) {
       throw new ApiError('Enter a valid email address, or leave it blank.')
     }
@@ -389,19 +394,19 @@ export async function handleAdminMembers(path, request, session, db) {
       (member_id, savings_applied, loan_balance_settled, payout_amount, remaining_loan_due,
         savings_before, charges_json, settlement_key, admin_id)
       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT account_status FROM members WHERE id = ?) = 'approved'
-      AND (SELECT COALESCE(SUM(CASE WHEN entry_type='deposit' THEN amount ELSE -amount END),0)
-        FROM savings_transactions WHERE member_id = ?) = ?
-      AND (SELECT COALESCE(SUM(outstanding_balance), 0) FROM member_loans
-        WHERE member_id = ? AND outstanding_balance > 0) = ?`).bind(
+      AND ROUND((SELECT COALESCE(SUM(CASE WHEN entry_type='deposit' THEN amount ELSE -amount END),0)
+        FROM savings_transactions WHERE member_id = ?), 2) = ROUND(?, 2)
+      AND ROUND((SELECT COALESCE(SUM(outstanding_balance), 0) FROM member_loans
+        WHERE member_id = ? AND outstanding_balance > 0), 2) = ROUND(?, 2)`).bind(
       memberId, applied, applied, payout, remainingDue, savings, JSON.stringify(charges), settlementKey,
       session.adminId, memberId, memberId, savingsRow.balance, memberId, totalDue)]
     for (const loan of allocations) {
       statements.push(db.prepare(`INSERT INTO loan_repayments (loan_id, admin_id, amount, description)
         SELECT ?, ?, ?, 'Member termination settlement' WHERE EXISTS (
-          SELECT 1 FROM member_loans WHERE id = ? AND outstanding_balance = ?
+          SELECT 1 FROM member_loans WHERE id = ? AND ROUND(outstanding_balance, 2) = ROUND(?, 2)
         ) AND ${hasSettlementRecord}`).bind(loan.id, session.adminId, loan.paid, loan.id, loan.balance, ...settlementRecordValues))
       statements.push(db.prepare(`UPDATE member_loans SET outstanding_balance = ?, status = ?
-        WHERE id = ? AND outstanding_balance = ? AND ${hasSettlementRecord}`)
+        WHERE id = ? AND ROUND(outstanding_balance, 2) = ROUND(?, 2) AND ${hasSettlementRecord}`)
         .bind(loan.remaining, loan.remaining === 0 ? 'paid' : 'active', loan.id, loan.balance, ...settlementRecordValues))
     }
     if (savings > 0) statements.push(db.prepare(`INSERT INTO savings_transactions (member_id, entry_type, amount, description)
@@ -420,7 +425,12 @@ export async function handleAdminMembers(path, request, session, db) {
       .bind(memberId, ...settlementRecordValues))
     statements.push(db.prepare("UPDATE loan_applications SET status = 'rejected' WHERE member_id = ? AND status IN ('pending', 'approved') AND (SELECT account_status FROM members WHERE id = ?) = 'terminated'")
       .bind(memberId, memberId))
-    statements.push(db.prepare("DELETE FROM sessions WHERE member_id = ? AND (SELECT account_status FROM members WHERE id = ?) = 'terminated'").bind(memberId, memberId))
+    statements.push(db.prepare(`
+      DELETE FROM sessions WHERE (
+        member_id = ? OR admin_id IN (SELECT id FROM admins WHERE member_id = ?)
+      ) AND (SELECT account_status FROM members WHERE id = ?) = 'terminated'
+    `).bind(memberId, memberId, memberId))
+    statements.push(db.prepare("DELETE FROM admins WHERE member_id = ? AND (SELECT account_status FROM members WHERE id = ?) = 'terminated'").bind(memberId, memberId))
     await db.batch(statements)
     const updated = await db.prepare("SELECT account_status FROM members WHERE id = ?").bind(memberId).first()
     if (updated?.account_status !== 'terminated') throw new ApiError('Settlement changed before completion. Refresh and retry.', 409)
@@ -437,15 +447,32 @@ export async function handleAdminMembers(path, request, session, db) {
     const member = await db.prepare('SELECT full_name AS fullName FROM members WHERE id = ?')
       .bind(memberId).first()
     if (!member) throw new ApiError('Member account was not found.', 404)
-    const result = await db.prepare(`
-      DELETE FROM members WHERE id = ?
-        AND NOT EXISTS (SELECT 1 FROM savings_transactions WHERE member_id = members.id)
-        AND NOT EXISTS (SELECT 1 FROM member_loans WHERE member_id = members.id)
-        AND NOT EXISTS (SELECT 1 FROM loan_applications WHERE member_id = members.id)
-        AND NOT EXISTS (SELECT 1 FROM dividend_payments WHERE member_id = members.id)
-        AND NOT EXISTS (SELECT 1 FROM admins WHERE member_id = members.id)
-    `).bind(memberId).run()
-    if (!result.meta.changes) {
+    const hasHistory = await db.prepare(`
+      SELECT 1 AS blocked WHERE EXISTS (SELECT 1 FROM savings_transactions WHERE member_id = ?)
+        OR EXISTS (SELECT 1 FROM member_loans WHERE member_id = ?)
+        OR EXISTS (SELECT 1 FROM loan_applications WHERE member_id = ?)
+        OR EXISTS (SELECT 1 FROM dividend_payments WHERE member_id = ?)
+        OR EXISTS (SELECT 1 FROM unallocated_loan_payments WHERE member_id = ? AND remaining_amount > 0)
+        OR EXISTS (SELECT 1 FROM member_terminations WHERE member_id = ?)
+        OR EXISTS (SELECT 1 FROM admins WHERE member_id = ?)
+    `).bind(memberId, memberId, memberId, memberId, memberId, memberId, memberId).first()
+    if (hasHistory) {
+      throw new ApiError('This account has financial, loan, or administrator history and cannot be deleted.')
+    }
+    const results = await db.batch([
+      db.prepare('UPDATE admin_notifications SET target_member_id = NULL WHERE target_member_id = ?').bind(memberId),
+      db.prepare(`
+        DELETE FROM members WHERE id = ?
+          AND NOT EXISTS (SELECT 1 FROM savings_transactions WHERE member_id = members.id)
+          AND NOT EXISTS (SELECT 1 FROM member_loans WHERE member_id = members.id)
+          AND NOT EXISTS (SELECT 1 FROM loan_applications WHERE member_id = members.id)
+          AND NOT EXISTS (SELECT 1 FROM dividend_payments WHERE member_id = members.id)
+          AND NOT EXISTS (SELECT 1 FROM unallocated_loan_payments WHERE member_id = members.id AND remaining_amount > 0)
+          AND NOT EXISTS (SELECT 1 FROM member_terminations WHERE member_id = members.id)
+          AND NOT EXISTS (SELECT 1 FROM admins WHERE member_id = members.id)
+      `).bind(memberId),
+    ])
+    if (!results[1].meta.changes) {
       throw new ApiError('This account has financial, loan, or administrator history and cannot be deleted.')
     }
     return json({ message: `${member.fullName} was deleted.` })
@@ -458,11 +485,12 @@ export async function handleAdminMembers(path, request, session, db) {
     }
     const memberId = Number(promoteMember[1])
     const member = await db.prepare(`
-      SELECT id, national_id AS nationalId, full_name AS fullName,
+      SELECT id, national_id AS nationalId, full_name AS fullName, account_status AS accountStatus,
         password_salt AS passwordSalt, password_hash AS passwordHash
       FROM members WHERE id = ?
     `).bind(memberId).first()
     if (!member) throw new ApiError('Member account was not found.', 404)
+    if (member.accountStatus !== 'approved') throw new ApiError('Only approved members can be promoted to administrator.', 409)
     if (!member.nationalId) throw new ApiError('This account cannot be promoted because it has no National ID.')
     const existingPromotion = await db.prepare('SELECT id FROM admins WHERE member_id = ?')
       .bind(memberId).first()
@@ -577,19 +605,28 @@ export async function handleAdminMembers(path, request, session, db) {
     const row = await db.prepare(`SELECT * FROM pending_profile_changes WHERE id=? AND status='pending'`).bind(changeId).first()
     if (!row) throw new ApiError('Pending change not found.', 404)
     const changes = JSON.parse(row.changes_json)
-    await db.prepare(`UPDATE members SET phone_number=?, alt_phone_number=?, email=?, job_title=?, work_branch=?, marital_status=?, county=?, sub_county=?, location=?,
-      bank_name=?, bank_branch=?, bank_account_name=?, bank_account_number=?,
-      bank_two_name=?, bank_two_branch=?, bank_two_account_name=?, bank_two_account_number=?,
-      next_kin_name=?, next_kin_relationship=?, next_kin_phone=? WHERE id=?`
-    ).bind(
-      changes.phoneNumber, changes.altPhoneNumber ?? '', changes.email, changes.jobTitle ?? '', changes.workBranch ?? '', changes.maritalStatus ?? '', changes.county, changes.subCounty, changes.location,
-      changes.bankName, changes.bankBranch, changes.bankAccountName, changes.bankAccountNumber,
-      changes.bankTwoName, changes.bankTwoBranch, changes.bankTwoAccountName, changes.bankTwoAccountNumber,
-      changes.nextKinName, changes.nextKinRelationship, changes.nextKinPhone,
-      row.member_id
-    ).run()
-    await db.prepare(`UPDATE pending_profile_changes SET status='approved', reviewed_at=datetime('now') WHERE id=?`)
-      .bind(changeId).run()
+    const results = await db.batch([
+      db.prepare(`UPDATE members SET phone_number=?, alt_phone_number=?, email=?, job_title=?, work_branch=?, marital_status=?, county=?, sub_county=?, location=?,
+        bank_name=?, bank_branch=?, bank_account_name=?, bank_account_number=?,
+        bank_two_name=?, bank_two_branch=?, bank_two_account_name=?, bank_two_account_number=?,
+        next_kin_name=?, next_kin_relationship=?, next_kin_phone=?
+        WHERE id=? AND EXISTS (SELECT 1 FROM pending_profile_changes WHERE id=? AND status='pending')`
+      ).bind(
+        changes.phoneNumber, changes.altPhoneNumber ?? '', changes.email, changes.jobTitle ?? '', changes.workBranch ?? '', changes.maritalStatus ?? '', changes.county, changes.subCounty, changes.location,
+        changes.bankName, changes.bankBranch, changes.bankAccountName, changes.bankAccountNumber,
+        changes.bankTwoName, changes.bankTwoBranch, changes.bankTwoAccountName, changes.bankTwoAccountNumber,
+        changes.nextKinName, changes.nextKinRelationship, changes.nextKinPhone,
+        row.member_id, changeId,
+      ),
+      db.prepare(`UPDATE pending_profile_changes SET status='approved', reviewed_at=datetime('now'), reviewed_by_admin_id=? WHERE id=? AND status='pending'`)
+        .bind(session.adminId, changeId),
+      db.prepare('UPDATE sync_revisions SET revision = revision + 1 WHERE id = 1'),
+      db.prepare(`
+        INSERT INTO member_sync_revisions (member_id, revision) VALUES (?, 1)
+        ON CONFLICT(member_id) DO UPDATE SET revision = revision + 1
+      `).bind(row.member_id),
+    ])
+    if (!results[1].meta.changes) throw new ApiError('Pending change was already reviewed.', 409)
     return json({ message: 'Profile change approved and applied to member account.' })
   }
 
@@ -599,9 +636,19 @@ export async function handleAdminMembers(path, request, session, db) {
     const changeId = Number(rejectMatch[1])
     const body2 = await readJson(request)
     const note = typeof body2.note === 'string' ? body2.note.trim() : ''
-    const result = await db.prepare(`UPDATE pending_profile_changes SET status='rejected', reviewed_at=datetime('now'), admin_note=? WHERE id=? AND status='pending'`)
-      .bind(note, changeId).run()
-    if (!result.meta.changes) throw new ApiError('Pending change not found.', 404)
+    if (note.length > 300) throw new ApiError('Decline note must be 300 characters or fewer.')
+    const row = await db.prepare("SELECT member_id AS memberId FROM pending_profile_changes WHERE id=? AND status='pending'").bind(changeId).first()
+    if (!row) throw new ApiError('Pending change not found.', 404)
+    const results = await db.batch([
+      db.prepare(`UPDATE pending_profile_changes SET status='rejected', reviewed_at=datetime('now'), reviewed_by_admin_id=?, admin_note=? WHERE id=? AND status='pending'`)
+        .bind(session.adminId, note, changeId),
+      db.prepare('UPDATE sync_revisions SET revision = revision + 1 WHERE id = 1'),
+      db.prepare(`
+        INSERT INTO member_sync_revisions (member_id, revision) VALUES (?, 1)
+        ON CONFLICT(member_id) DO UPDATE SET revision = revision + 1
+      `).bind(row.memberId),
+    ])
+    if (!results[0].meta.changes) throw new ApiError('Pending change not found.', 404)
     return json({ message: 'Profile change rejected.' })
   }
 

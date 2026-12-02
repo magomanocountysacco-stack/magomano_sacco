@@ -194,6 +194,14 @@ export function useAuthSession({
     try {
       await fetch('/api/auth/logout', { method: 'POST' })
     } finally {
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+          const key = localStorage.key(i)
+          if (key?.startsWith('magomano-admin-statement:')) localStorage.removeItem(key)
+        }
+      } catch {
+        // Ignore storage restrictions.
+      }
       onLogoutCompleted()
       setPassword('')
       setMessage('')

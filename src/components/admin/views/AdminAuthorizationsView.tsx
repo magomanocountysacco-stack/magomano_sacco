@@ -40,10 +40,11 @@ const fieldLabels: Record<string, string> = {
 }
 
 interface AdminAuthorizationsViewProps {
+  refreshKey?: number
   onRefresh: () => Promise<void>
 }
 
-export function AdminAuthorizationsView({ onRefresh }: AdminAuthorizationsViewProps) {
+export function AdminAuthorizationsView({ refreshKey = 0, onRefresh }: AdminAuthorizationsViewProps) {
   const [changes, setChanges] = useState<PendingProfileChange[]>([])
   const [loading, setLoading] = useState(true)
   const [workingId, setWorkingId] = useState<number | null>(null)
@@ -70,7 +71,7 @@ export function AdminAuthorizationsView({ onRefresh }: AdminAuthorizationsViewPr
 
   useEffect(() => {
     void loadChanges()
-  }, [])
+  }, [refreshKey])
 
   function toggleExpandCard(id: number) {
     setExpandedCards((prev) => ({ ...prev, [id]: !prev[id] }))

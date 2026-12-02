@@ -42,7 +42,7 @@ export function LoanEditForm({
                 id="edit-requested-amount"
                 type="number"
                 min="2000"
-                step="100"
+                step="0.01"
                 value={applicationForm.requestedAmount}
                 onChange={(e) =>
                   setApplicationForm((c) => ({ ...c, requestedAmount: e.target.value }))
@@ -58,7 +58,7 @@ export function LoanEditForm({
               id="edit-repayment-months"
               type="number"
               min="1"
-              max="60"
+              max="120"
               value={applicationForm.repaymentMonths}
               onChange={(e) =>
                 setApplicationForm((c) => ({ ...c, repaymentMonths: e.target.value }))

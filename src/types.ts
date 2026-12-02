@@ -26,7 +26,7 @@ export interface DashboardData {
   savings: {
     balance: number
     statement: {
-      entryType: 'deposit'
+      entryType: 'deposit' | 'withdrawal'
       amount: number
       description: string
       occurredAt: string
@@ -354,6 +354,31 @@ export interface AdminNotification {
   sentCount: number
 }
 
-export type AdminView = 'overview' | 'members' | 'authorizations' | 'loans' | 'repayments' | 'savings' | 'charges' | 'notifications' | 'bulk' | 'terms'
+export interface PollOption {
+  id: number
+  label: string
+  voteCount: number
+  percentage: number
+  isLeading: boolean
+}
+
+export interface PollItem {
+  id: number
+  title: string
+  description: string
+  status: 'open' | 'closed'
+  closesAt: string | null
+  closedAt: string | null
+  createdAt: string
+  totalVotes: number
+  eligibleMembersCount: number
+  topOptionIds: number[]
+  isTie: boolean
+  hasVoted?: boolean
+  votedAt?: string | null
+  options: PollOption[]
+}
+
+export type AdminView = 'overview' | 'members' | 'authorizations' | 'loans' | 'repayments' | 'savings' | 'charges' | 'notifications' | 'polls' | 'bulk' | 'terms'
 export type AuthMode = 'login' | 'register' | 'admin-login'
-export type MemberView = 'overview' | 'apply-loan' | 'loan-status' | 'signatory-loans' | 'savings' | 'activity' | 'account-info' | 'change-password' | 'terms'
+export type MemberView = 'overview' | 'apply-loan' | 'loan-status' | 'signatory-loans' | 'savings' | 'activity' | 'polls' | 'account-info' | 'change-password' | 'terms'

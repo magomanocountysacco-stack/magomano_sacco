@@ -1,0 +1,251 @@
+.admin-polls-view {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.admin-poll-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px;
+}
+
+.admin-poll-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.admin-poll-span-full {
+  grid-column: 1 / -1;
+}
+
+.admin-poll-options-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-poll-options-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rt-text-muted);
+}
+
+.admin-poll-option-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.admin-poll-option-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-poll-option-row input {
+  flex: 1;
+}
+
+.admin-poll-remove-option {
+  padding: 9px 10px;
+  flex-shrink: 0;
+}
+
+.admin-poll-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.admin-poll-form-footer .terms-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-polls-list-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px;
+}
+
+.admin-poll-subcopy {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--rt-text-muted);
+}
+
+.admin-poll-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.admin-poll-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid var(--rt-border);
+  background: var(--rt-surface-low);
+}
+
+.admin-poll-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.admin-poll-card-header h3 {
+  margin: 10px 0 4px;
+  font-size: 17px;
+  color: var(--rt-text);
+}
+
+.admin-poll-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--rt-text-muted);
+}
+
+.admin-poll-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-poll-badges .badge-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.admin-poll-meta-times {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--rt-text-dim);
+  white-space: nowrap;
+}
+
+.admin-poll-outcome-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--rt-border);
+  background: var(--rt-surface-card);
+  color: var(--rt-text-muted);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.admin-poll-outcome-banner.has-votes {
+  border-color: rgb(87 181 132 / 34%);
+  background: rgb(16 120 76 / 18%);
+  color: #a8e5c2;
+}
+
+.admin-poll-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-poll-result-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--rt-border);
+  background: var(--rt-surface-card);
+}
+
+.admin-poll-result-row.is-leading {
+  border-color: rgb(87 181 132 / 34%);
+}
+
+.admin-poll-result-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--rt-text);
+}
+
+.admin-poll-result-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--rt-text-muted);
+}
+
+.admin-poll-leader-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #a8e5c2;
+  background: rgb(16 120 76 / 26%);
+  border: 1px solid rgb(87 181 132 / 36%);
+}
+
+.admin-poll-card .loan-progress-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 10%);
+  overflow: hidden;
+}
+
+.admin-poll-card .loan-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #7c5bdd, var(--rt-orange));
+  transition: width 220ms ease;
+}
+
+.admin-poll-card .loan-progress-fill.is-leading {
+  background: linear-gradient(90deg, #2fb878, #63e2a7);
+}
+
+.admin-poll-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .admin-poll-form-grid,
+  .admin-poll-option-inputs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-poll-card-header {
+    flex-direction: column;
+  }
+
+  .admin-poll-meta-times {
+    align-items: flex-start;
+  }
+}

@@ -22,8 +22,8 @@ function parseStatementDate(value: string) {
     let first = Number(separated?.[1])
     let second = Number(separated?.[2])
     year = Number(separated?.[3])
-    if (first > 12) [day, month] = [first, second]
-    else [month, day] = [first, second]
+    if (second > 12 && first <= 12) [month, day] = [first, second]
+    else [day, month] = [first, second]
   }
   const candidate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
   const parsed = new Date(`${candidate}T00:00:00Z`)
@@ -35,11 +35,7 @@ function parseStatementAmount(cells: string[]) {
   for (let index = candidates.length - 1; index >= 0; index -= 1) {
     const current = candidates[index].replace(/^(?:Ksh\.?|KES|\$)\s*/i, '').replace(/,/g, '')
     if (!/^\d+(?:\.\d{1,2})?$/.test(current)) continue
-    let amount = Number(current)
-    const previous = candidates[index - 1]?.trim()
-    if (previous && /^\d{1,3}$/.test(previous) && /^\d{3}(?:\.\d{1,2})?$/.test(current)) {
-      amount = Number(`${previous}${current}`)
-    }
+    const amount = Number(current)
     if (Number.isFinite(amount) && amount > 0) return String(amount)
   }
   return ''
@@ -139,16 +135,31 @@ export function BulkImportPanel({ onImported }: BulkImportPanelProps) {
               loanReference: '',
             }]
           })
-          setRows(normalizeRows(kind, convertedRows))
+          const cleanConverted = normalizeRows(kind, convertedRows)
+          const rowLimitErrors = cleanConverted.length > 400
+            ? ['A batch cannot contain more than 400 data rows.']
+            : []
+          setRows(cleanConverted)
           setSkippedRows(rawRows.length - convertedRows.length)
-          setErrors(convertedRows.length
-            ? validateRows(kind, convertedRows)
+          setErrors(cleanConverted.length
+            ? [...rowLimitErrors, ...validateRows(kind, cleanConverted)]
             : ['No rows contained a valid date, member identifier, and amount.'])
           return
         }
 
+        const canonicalHeaders: Record<string, string> = {
+          sacconumber: 'saccoNumber',
+          fullname: 'fullName',
+          nationalid: 'nationalId',
+          memberidentifier: 'memberIdentifier',
+          loanreference: 'loanReference',
+          entrytype: 'entryType',
+          amount: 'amount',
+          description: 'description',
+          date: 'date',
+        }
         const [headerRow = [], ...dataRows] = rawRows
-        const headers = headerRow.map((header) => header.trim())
+        const headers = headerRow.map((header) => canonicalHeaders[header.trim().toLowerCase()] ?? header.trim())
         const parsedRows = dataRows.map((values) => Object.fromEntries(headers.map((header, index) => [header, values[index] ?? ''])) as unknown as CsvRow)
         const missingColumns = requiredColumns.filter((column) => !headers.includes(column))
         const parseErrors = result.errors.map((error) => `CSV parse error: ${error.message}`)
@@ -206,7 +217,7 @@ export function BulkImportPanel({ onImported }: BulkImportPanelProps) {
             ? 'Required columns: saccoNumber, fullName, nationalId. National ID may be blank.'
             : kind === 'savings'
               ? 'Required columns: memberIdentifier, amount, description, date. Use SACCO number or National ID.'
-              : 'Required columns: memberIdentifier, amount, description, date. Payments go to each member’s oldest open loan first.'}</span>
+              : 'Required columns: memberIdentifier, amount, description, date. Payments go to each member’s oldest open loan first; any excess or payment with no active loan transfers to savings with an overflow narration.'}</span>
         </div>
         <button type="button" className="template-button" onClick={downloadTemplate}><Download size={16} /> Template</button>
       </div>

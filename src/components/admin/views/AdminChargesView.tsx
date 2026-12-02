@@ -6,6 +6,7 @@ import { readJsonResponse, requestErrorMessage } from '../../../networkErrors'
 
 interface AdminChargesViewProps {
   members: AdminMember[]
+  refreshKey?: number
   onRefresh: () => Promise<void>
 }
 
@@ -32,7 +33,7 @@ async function fetchAdminCharges() {
   return result.charges ?? []
 }
 
-export function AdminChargesView({ members, onRefresh }: AdminChargesViewProps) {
+export function AdminChargesView({ members, refreshKey = 0, onRefresh }: AdminChargesViewProps) {
   const approvedMembers = members.filter((member) => member.accountStatus === 'approved')
   const [targetType, setTargetType] = useState<'individual' | 'group' | 'all'>('individual')
   const [selectedIds, setSelectedIds] = useState<number[]>([])
@@ -72,7 +73,7 @@ export function AdminChargesView({ members, onRefresh }: AdminChargesViewProps) 
     return () => {
       active = false
     }
-  }, [])
+  }, [refreshKey])
 
   function updateTargetType(value: 'individual' | 'group' | 'all') {
     setTargetType(value)
@@ -100,6 +101,10 @@ export function AdminChargesView({ members, onRefresh }: AdminChargesViewProps) 
     }
     if (targetType !== 'all' && selectedIds.length === 0) {
       setError('Select at least one approved member.')
+      return
+    }
+    if (targetType === 'group' && selectedIds.length < 2) {
+      setError('Select at least 2 members for a group charge.')
       return
     }
     const count = targetType === 'all' ? approvedMembers.length : selectedIds.length

@@ -86,3 +86,18 @@
 ) {
   color: var(--rt-text);
 }
+
+:is(.admin-root-layout, .mobile-admin-root-layout) .admin-view-panel :is(
+  .member-popup-item,
+  .popup-member-picker-results,
+  .member-popup-action
+) {
+  border-color: var(--rt-border);
+  color: var(--rt-text);
+  background: var(--rt-surface-card);
+}
+
+:is(.admin-root-layout, .mobile-admin-root-layout) .admin-view-panel .member-popup-action:hover:not(:disabled) {
+  border-color: var(--rt-border-orange);
+  background: var(--rt-orange-dim);
+}

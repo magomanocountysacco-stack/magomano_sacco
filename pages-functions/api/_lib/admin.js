@@ -6,6 +6,7 @@ import { handleAdminLoans } from './admin-loans.js'
 import { handleAdminFinances } from './admin-finances.js'
 import { importRows } from './admin-imports.js'
 import { handleAdminNotifications } from './push-notifications.js'
+import { handleAdminPolls } from './polls.js'
 
 export async function handleAdmin(path, request, env) {
   if (!path.startsWith('/admin/')) return null
@@ -18,6 +19,7 @@ export async function handleAdmin(path, request, env) {
     ?? await handleAdminLoans(path, request, session, db)
     ?? await handleAdminFinances(path, request, session, db)
     ?? await handleAdminNotifications(path, request, session, env)
+    ?? await handleAdminPolls(path, request, session, db)
   if (result) return result
 
   const importMatch = path.match(/^\/admin\/imports\/(members|savings|repayments)$/)

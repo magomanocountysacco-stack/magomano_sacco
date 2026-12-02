@@ -41,13 +41,38 @@ async function sendPushToEndpoint(endpoint, keysJson, payload, vapidPublicKey, v
   }
 }
 
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  'fcm.googleapis.com',
+  '.fcm.googleapis.com',
+  '.push.services.mozilla.com',
+  '.notify.windows.com',
+  '.push.apple.com',
+  '.google.com',
+]
+
+function isAllowedPushEndpoint(endpoint) {
+  try {
+    const parsed = new URL(endpoint)
+    if (parsed.protocol !== 'https:') return false
+    const host = parsed.hostname.toLowerCase()
+    return ALLOWED_PUSH_HOST_SUFFIXES.some((suffix) =>
+      suffix.startsWith('.') ? host.endsWith(suffix) : host === suffix,
+    )
+  } catch {
+    return false
+  }
+}
+
 export async function handleMemberPushSubscribe(request, session, env) {
   if (request.method !== 'POST') return null
   const body = await readJson(request)
   const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : ''
   const keys = body.keys && typeof body.keys === 'object' ? body.keys : null
-  if (!endpoint || !keys || !keys.p256dh || !keys.auth) {
+  if (!endpoint || endpoint.length > 2000 || !keys || !keys.p256dh || !keys.auth) {
     throw new ApiError('Invalid push subscription data.')
+  }
+  if (!isAllowedPushEndpoint(endpoint)) {
+    throw new ApiError('Unsupported push notification endpoint URL.')
   }
   await env.DB.prepare(`
     INSERT INTO push_subscriptions (member_id, endpoint, keys_json)
@@ -88,13 +113,17 @@ export async function handleAdminNotifications(path, request, session, env) {
       subscriptions = await env.DB.prepare('SELECT endpoint, keys_json AS keysJson FROM push_subscriptions WHERE member_id=?').bind(targetMemberId).all()
     }
 
-    const result = await env.DB.prepare(`
-      INSERT INTO admin_notifications (title, body, target_type, target_member_id, sent_count)
-      VALUES (?, ?, ?, ?, ?)
-    `).bind(title, notifBody, targetType, targetMemberId, subscriptions.results.length).run()
+    const results = await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO admin_notifications (title, body, target_type, target_member_id, created_by_admin_id, sent_count)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).bind(title, notifBody, targetType, targetMemberId, session.adminId, subscriptions.results.length),
+      env.DB.prepare('UPDATE sync_revisions SET revision = revision + 1 WHERE id = 1'),
+    ])
+    const notificationId = results[0].meta.last_row_id
 
     if (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT && subscriptions.results.length > 0) {
-      const payload = { title, body: notifBody, notificationId: result.meta.last_row_id }
+      const payload = { title, body: notifBody, notificationId }
       await Promise.allSettled(
         subscriptions.results.map((sub) =>
           sendPushToEndpoint(sub.endpoint, sub.keysJson, payload, env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY, env.VAPID_SUBJECT),

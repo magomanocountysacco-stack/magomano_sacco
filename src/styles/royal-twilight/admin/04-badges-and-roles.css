@@ -17,7 +17,9 @@
   color: var(--rt-orange-warm);
   background: var(--rt-orange-dim);
 }
-.status-pill.status-rejected {
+.status-pill.status-rejected,
+.status-pill.status-terminated,
+.status-tag.status-terminated {
   border-color: rgb(255 113 113 / 30%);
   color: #ffc2ba;
   background: rgb(147 0 10 / 22%);

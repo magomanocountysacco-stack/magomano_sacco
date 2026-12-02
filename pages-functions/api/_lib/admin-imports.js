@@ -3,6 +3,17 @@ import { ApiError, hashPassword, json, readJson, sha256 } from './shared.js'
 
 const MAX_IMPORT_ROWS = 400
 
+function buildOverflowSavingsNarration(rowDescription, hadLoanAllocation) {
+  const base = hadLoanAllocation
+    ? 'Loan payment overflow to savings (excess after loan payoff)'
+    : 'Loan payment overflow to savings (no active loan)'
+  const detail = typeof rowDescription === 'string' ? rowDescription.trim() : ''
+  const combined = detail && detail.toLowerCase() !== 'loan repayment'
+    ? `${base}: ${detail}`
+    : base
+  return combined.slice(0, 120).trim()
+}
+
 function normalizeImportDate(value, rowNumber) {
   const date = typeof value === 'string' ? value.trim() : ''
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -154,10 +165,13 @@ export async function importRows(request, session, db, kind) {
     VALUES (?, ?, ?, ?)
   `).bind(kind, contentHash, freshRows.length, session.adminId)]
   const loanBalances = new Map()
+  const affectedMemberIds = new Set()
   let savingsCount = 0
   let repaymentCount = 0
-  let pendingAmount = 0
+  let overflowSavingsAmount = 0
+  let overflowSavingsCount = 0
   for (const row of freshRows) {
+    affectedMemberIds.add(row.memberId)
     statements.push(db.prepare(`
       INSERT INTO imported_transaction_rows (import_type, row_hash) VALUES (?, ?)
     `).bind(importType, row.rowHash))
@@ -182,38 +196,61 @@ export async function importRows(request, session, db, kind) {
     let unallocated = row.amount
     for (const loan of loans) {
       if (unallocated <= 0) break
-      const allocation = Math.min(unallocated, Number(loan.balance))
+      const expectedBalance = Number(loan.balance)
+      const allocation = Math.min(unallocated, expectedBalance)
       if (allocation <= 0) continue
-      loan.balance = Math.max(0, Math.round((Number(loan.balance) - allocation) * 100) / 100)
+      const nextBalance = Math.max(0, Math.round((expectedBalance - allocation) * 100) / 100)
+      loan.balance = nextBalance
       unallocated = Math.max(0, Math.round((unallocated - allocation) * 100) / 100)
       statements.push(db.prepare(`
         INSERT INTO loan_repayments (loan_id, admin_id, amount, description, paid_at)
-        VALUES (?, ?, ?, ?, ?)
-      `).bind(loan.id, session.adminId, allocation, row.description, `${row.date} 12:00:00`))
+        SELECT
+          CASE WHEN EXISTS (
+            SELECT 1 FROM member_loans WHERE id = ? AND ROUND(outstanding_balance, 2) = ROUND(?, 2)
+          ) THEN ? ELSE NULL END,
+          ?, ?, ?, ?
+      `).bind(loan.id, expectedBalance, loan.id, session.adminId, allocation, row.description, `${row.date} 12:00:00`))
       statements.push(db.prepare(`
-        UPDATE member_loans SET outstanding_balance = ?, status = ? WHERE id = ?
-      `).bind(loan.balance, loan.balance === 0 ? 'paid' : 'active', loan.id))
+        UPDATE member_loans SET outstanding_balance = ?, status = ?
+        WHERE id = ? AND ROUND(outstanding_balance, 2) = ROUND(?, 2)
+      `).bind(nextBalance, nextBalance === 0 ? 'paid' : 'active', loan.id, expectedBalance))
     }
     if (unallocated > 0) {
-      pendingAmount = Math.round((pendingAmount + unallocated) * 100) / 100
+      const hadLoanAllocation = unallocated < row.amount
+      const narration = buildOverflowSavingsNarration(row.description, hadLoanAllocation)
+      overflowSavingsAmount = Math.round((overflowSavingsAmount + unallocated) * 100) / 100
+      overflowSavingsCount += 1
       statements.push(db.prepare(`
-        INSERT INTO unallocated_loan_payments (
-          member_id, admin_id, amount, remaining_amount, description, paid_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
-      `).bind(row.memberId, session.adminId, unallocated, unallocated, row.description, `${row.date} 12:00:00`))
+        INSERT INTO savings_transactions (member_id, entry_type, amount, description, occurred_at)
+        VALUES (?, 'deposit', ?, ?, ?)
+      `).bind(row.memberId, unallocated, narration, `${row.date} 12:00:00`))
+    }
+  }
+  if (affectedMemberIds.size > 0) {
+    statements.push(db.prepare('UPDATE sync_revisions SET revision = revision + 1 WHERE id = 1'))
+    for (const memberId of affectedMemberIds) {
+      statements.push(db.prepare(`
+        INSERT INTO member_sync_revisions (member_id, revision) VALUES (?, 1)
+        ON CONFLICT(member_id) DO UPDATE SET revision = revision + 1
+      `).bind(memberId))
     }
   }
   try {
     const results = await db.batch(statements)
     const batchId = results[0].meta.last_row_id
     return json({
-      message: `${kind === 'savings' ? `Imported ${savingsCount} savings entries.` : `Imported ${repaymentCount} loan repayments.${pendingAmount ? ` ${pendingAmount.toFixed(2)} is pending allocation to a future loan.` : ''}`}${skippedDuplicates ? ` Skipped ${skippedDuplicates} previously imported row${skippedDuplicates === 1 ? '' : 's'}.` : ''}`,
+      message: `${kind === 'savings' ? `Imported ${savingsCount} savings entries.` : `Imported ${repaymentCount} loan repayment${repaymentCount === 1 ? '' : 's'}.${overflowSavingsAmount ? ` KES ${overflowSavingsAmount.toFixed(2)} (${overflowSavingsCount} entr${overflowSavingsCount === 1 ? 'y' : 'ies'}) overflowed into member savings.` : ''}`}${skippedDuplicates ? ` Skipped ${skippedDuplicates} previously imported row${skippedDuplicates === 1 ? '' : 's'}.` : ''}`,
       batchId,
       importedRows: freshRows.length,
       skippedDuplicates,
-      pendingAmount,
+      overflowSavingsAmount,
+      overflowSavingsCount,
+      pendingAmount: 0,
     }, 201)
   } catch (error) {
+    if (String(error).includes('NOT NULL constraint failed: loan_repayments.loan_id')) {
+      throw new ApiError('A member loan balance changed while importing. Please retry the upload.', 409)
+    }
     if (String(error).includes('UNIQUE constraint failed')) {
       throw new ApiError(`This file contains a transaction row that has already been imported.`, 409)
     }

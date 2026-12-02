@@ -4,9 +4,10 @@ import type { AdminMember, AdminNotification } from '../../../types'
 
 interface AdminNotificationsViewProps {
   members: AdminMember[]
+  refreshKey?: number
 }
 
-export function AdminNotificationsView({ members }: AdminNotificationsViewProps) {
+export function AdminNotificationsView({ members, refreshKey = 0 }: AdminNotificationsViewProps) {
   const [notifications, setNotifications] = useState<AdminNotification[]>([])
   const [loading, setLoading] = useState(true)
   const [title, setTitle] = useState('')
@@ -19,7 +20,6 @@ export function AdminNotificationsView({ members }: AdminNotificationsViewProps)
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
     fetch('/api/admin/notifications')
       .then(async (res) => {
         if (!res.ok) return
@@ -31,7 +31,7 @@ export function AdminNotificationsView({ members }: AdminNotificationsViewProps)
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [message])
+  }, [message, refreshKey])
 
   async function sendNotification(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()

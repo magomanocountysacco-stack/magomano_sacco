@@ -143,7 +143,7 @@ export async function handleAuth(path, request, env) {
       if (String(error).includes('UNIQUE constraint failed')) {
         throw new ApiError('An account with this National ID already exists.', 409)
       }
-      if (String(error).includes('member contact limit')) {
+      if (String(error).includes('no more than two contacts') || String(error).includes('member contact limit')) {
         throw new ApiError('A member can have no more than two contacts.', 409)
       }
       throw error
@@ -161,6 +161,7 @@ export async function handleAuth(path, request, env) {
     if (!(/^[0-9]{6,12}$/.test(memberIdentifier) || /^[A-Za-z]+\/\d+$/.test(memberIdentifier)) || !password) {
       throw new ApiError('Enter your National ID or SACCO member number, and password.')
     }
+    if (password.length > 256) throw new ApiError('Member number or password is incorrect.', 401)
     const member = await env.DB.prepare(`
       SELECT id, national_id, full_name, account_status, password_salt, password_hash
       FROM members
@@ -175,6 +176,7 @@ export async function handleAuth(path, request, env) {
     const username = typeof body.username === 'string' ? body.username.trim() : ''
     const password = typeof body.password === 'string' ? body.password : ''
     if (!username || !password) throw new ApiError('Enter your admin username and password.')
+    if (password.length > 256) throw new ApiError('Admin username or password is incorrect.', 401)
     const superAdminUsername = typeof env.SUPER_ADMIN_USERNAME === 'string'
       ? env.SUPER_ADMIN_USERNAME.trim()
       : ''
@@ -218,7 +220,8 @@ export async function handleAuth(path, request, env) {
       return loginSession(env, request, body, 'admin', superAdmin)
     }
     const admin = await env.DB.prepare(`
-      SELECT a.id, a.username, a.display_name, a.role,
+      SELECT a.id, a.username, a.display_name, a.role, a.member_id,
+        m.account_status AS member_account_status,
         COALESCE(m.password_salt, a.password_salt) AS password_salt,
         COALESCE(m.password_hash, a.password_hash) AS password_hash
       FROM admins a

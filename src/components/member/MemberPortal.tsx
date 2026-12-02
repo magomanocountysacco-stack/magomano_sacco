@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type Dispatch, type FormEventHandler, type SetStateAction } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type FormEventHandler, type SetStateAction } from 'react'
 import { MemberAccountInfoPage } from './MemberAccountInfoPage'
 import { MemberChangePasswordPage } from './MemberChangePasswordPage'
 import { MemberTermsPage } from './MemberTermsPage'
@@ -13,13 +13,14 @@ import type {
   SavingsTransaction,
 } from '../../types'
 import { MemberHeader } from './MemberHeader'
-import { applicationUrl, statementUrl, type StatementState } from './statementHelpers'
+import { statementUrl, type StatementState } from './statementHelpers'
 import { MemberLoanApplicationView } from './views/MemberLoanApplicationView'
 import { MemberLoanStatusView } from './views/MemberLoanStatusView'
 import { MemberOverviewView } from './views/MemberOverviewView'
+import { MemberPollsView } from './views/MemberPollsView'
 import { readJsonResponse, requestErrorMessage } from '../../networkErrors'
 import { useMobileBackHandler } from '../../hooks/useMobileBackHandler'
-import { Activity, BadgeCheck, House, PiggyBank, UserRound, WalletCards } from 'lucide-react'
+import { Activity, BadgeCheck, House, PiggyBank, UserRound, Vote, WalletCards } from 'lucide-react'
 import { MemberSignatoryLoansView } from './views/MemberSignatoryLoansView'
 
 export interface MemberPortalProps {
@@ -113,106 +114,20 @@ export function MemberPortal({
     filters: { search: '', from: '', to: '', status: '' },
   })
 
-  useEffect(() => {
-    let active = true
-    const controllers = [
-      new AbortController(),
-      new AbortController(),
-      new AbortController(),
-      new AbortController(),
-    ]
+  const pageControllersRef = useRef<Partial<Record<'savings' | 'loans' | 'repayments', AbortController>>>({})
 
-    const loadPage = async <T,>(
-      type: 'savings' | 'loans' | 'repayments',
-      page: number,
-      filters: StatementFilterValues,
-      updateState: Dispatch<SetStateAction<StatementState<T>>>,
-      signal: AbortSignal,
-    ) => {
-      try {
-        updateState((current) => ({ ...current, loading: true, error: '' }))
-        const response = await fetch(statementUrl(type, page, filters), { signal })
-        const result = await readJsonResponse<MemberStatementPage<T> & { error?: string }>(response)
-        if (!response.ok) throw new Error(result.error ?? 'Could not load this statement.')
-        if (active) {
-          updateState((current) => ({
-            ...current,
-            items: result.items,
-            total: result.total,
-            page: result.page,
-            pageSize: result.pageSize,
-            loading: false,
-            error: '',
-          }))
-        }
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') return
-        if (active) {
-          const message = requestErrorMessage(error, 'Could not load this statement.')
-          updateState((current) => ({ ...current, loading: false, error: message }))
-        }
-      }
-    }
-
-    const loadApplications = async (signal: AbortSignal) => {
-      try {
-        setApplicationsPage((current) => ({ ...current, loading: current.items.length === 0, error: '' }))
-        const response = await fetch(applicationUrl(applicationsPage.page, applicationsPage.filters), { signal })
-        const result = await readJsonResponse<MemberStatementPage<MemberLoanApplication> & { error?: string }>(response)
-        if (!response.ok) throw new Error(result.error ?? 'Could not load your application history.')
-        if (active) {
-          setApplicationsPage((current) => ({
-            ...current,
-            items: result.items,
-            total: result.total,
-            page: result.page,
-            pageSize: result.pageSize,
-            loading: false,
-            error: '',
-          }))
-        }
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') return
-        if (active) {
-          const message = requestErrorMessage(error, 'Could not load your application history.')
-          setApplicationsPage((current) => ({ ...current, loading: false, error: message }))
-        }
-      }
-    }
-
-    void Promise.all([
-      loadPage<SavingsTransaction>('savings', 1, savingsPage.filters, setSavingsPage, controllers[0].signal),
-      loadPage<MemberLoanRecord>('loans', 1, loansPage.filters, setLoansPage, controllers[1].signal),
-      loadPage<LoanRepayment>('repayments', 1, repaymentsPage.filters, setRepaymentsPage, controllers[2].signal),
-      loadApplications(controllers[3].signal),
-    ])
-
-    return () => {
-      active = false
-      controllers.forEach((controller) => controller.abort())
-    }
-  }, [
-    dashboard.member.national_id,
-    savingsPage.filters,
-    loansPage.filters,
-    repaymentsPage.filters,
-    applicationsPage.page,
-    applicationsPage.filters,
-    dataRefreshKey,
-  ])
-
-  function changePage<T>(
+  const loadStatementPage = async <T,>(
     type: 'savings' | 'loans' | 'repayments',
     page: number,
     filters: StatementFilterValues,
     updateState: Dispatch<SetStateAction<StatementState<T>>>,
-  ) {
-    updateState((current) => ({ ...current, loading: true, error: '' }))
-    const controller = new AbortController()
-    fetch(statementUrl(type, page, filters), { signal: controller.signal })
-      .then(async (response) => {
-        const result = await readJsonResponse<MemberStatementPage<T> & { error?: string }>(response)
-        if (!response.ok) throw new Error(result.error ?? 'Could not load this statement.')
+    signal: AbortSignal,
+  ) => {
+    try {
+      const response = await fetch(statementUrl(type, page, filters), { signal })
+      const result = await readJsonResponse<MemberStatementPage<T> & { error?: string }>(response)
+      if (!response.ok) throw new Error(result.error ?? 'Could not load this statement.')
+      if (!signal.aborted) {
         updateState((current) => ({
           ...current,
           items: result.items,
@@ -222,12 +137,45 @@ export function MemberPortal({
           loading: false,
           error: '',
         }))
-      })
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === 'AbortError') return
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
+      if (!signal.aborted) {
         const message = requestErrorMessage(error, 'Could not load this statement.')
         updateState((current) => ({ ...current, loading: false, error: message }))
-      })
+      }
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadStatementPage<SavingsTransaction>('savings', 1, savingsPage.filters, setSavingsPage, controller.signal)
+    return () => controller.abort()
+  }, [dashboard.member.national_id, savingsPage.filters, dataRefreshKey])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadStatementPage<MemberLoanRecord>('loans', 1, loansPage.filters, setLoansPage, controller.signal)
+    return () => controller.abort()
+  }, [dashboard.member.national_id, loansPage.filters, dataRefreshKey])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadStatementPage<LoanRepayment>('repayments', 1, repaymentsPage.filters, setRepaymentsPage, controller.signal)
+    return () => controller.abort()
+  }, [dashboard.member.national_id, repaymentsPage.filters, dataRefreshKey])
+
+  function changePage<T>(
+    type: 'savings' | 'loans' | 'repayments',
+    page: number,
+    filters: StatementFilterValues,
+    updateState: Dispatch<SetStateAction<StatementState<T>>>,
+  ) {
+    pageControllersRef.current[type]?.abort()
+    const controller = new AbortController()
+    pageControllersRef.current[type] = controller
+    updateState((current) => ({ ...current, loading: true, error: '' }))
+    void loadStatementPage<T>(type, page, filters, updateState, controller.signal)
   }
 
   function updateStatementFilter<T>(
@@ -300,10 +248,28 @@ export function MemberPortal({
           loanSubmitting={loanSubmitting}
           onLoanApplication={onLoanApplication}
         />
+      ) : view === 'polls' ? (
+        <MemberPollsView dataRefreshKey={dataRefreshKey} />
       ) : view === 'account-info' ? (
         <MemberAccountInfoPage />
-      ) : view === 'signatory-loans' && dashboard.member.memberRole === 'signatory' ? (
-        <MemberSignatoryLoansView fullName={dashboard.member.full_name} />
+      ) : view === 'signatory-loans' ? (
+        dashboard.member.memberRole === 'signatory' ? (
+          <MemberSignatoryLoansView fullName={dashboard.member.full_name} />
+        ) : (
+          <MemberOverviewView
+            firstName={firstName}
+            dashboard={dashboard}
+            savingsPage={savingsPage}
+            setSavingsPage={setSavingsPage}
+            loansPage={loansPage}
+            setLoansPage={setLoansPage}
+            repaymentsPage={repaymentsPage}
+            setRepaymentsPage={setRepaymentsPage}
+            focus="overview"
+            onPageChange={changePage}
+            onUpdateFilter={updateStatementFilter}
+          />
+        )
       ) : view === 'change-password' ? (
         <MemberChangePasswordPage />
       ) : view === 'terms' ? (
@@ -313,6 +279,7 @@ export function MemberPortal({
           setView={setView}
           applicationsPage={applicationsPage}
           setApplicationsPage={setApplicationsPage}
+          dataRefreshKey={dataRefreshKey}
         />
       )}
       <nav className={`member-bottom-nav ${dashboard.member.memberRole === 'signatory' ? 'is-signatory' : ''}`} aria-label="Member navigation">
@@ -360,8 +327,16 @@ export function MemberPortal({
         </button>
         <button
           type="button"
-          className={view === 'account-info' || view === 'terms' ? 'is-active' : ''}
-          aria-current={view === 'account-info' || view === 'terms' ? 'page' : undefined}
+          className={view === 'polls' ? 'is-active' : ''}
+          aria-current={view === 'polls' ? 'page' : undefined}
+          onClick={() => setView('polls')}
+        >
+          <Vote size={19} /><span>Polls</span>
+        </button>
+        <button
+          type="button"
+          className={view === 'account-info' || view === 'change-password' || view === 'terms' ? 'is-active' : ''}
+          aria-current={view === 'account-info' || view === 'change-password' || view === 'terms' ? 'page' : undefined}
           onClick={() => setView('account-info')}
         >
           <UserRound size={19} /><span>Account</span>

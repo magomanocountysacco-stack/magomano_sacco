@@ -39,7 +39,9 @@ export async function onRequest(context) {
     let etag = null
     if (request.method === 'GET'
       && (path.startsWith('/member/') || path.startsWith('/admin/'))
-      && !path.startsWith('/member/signatory/')) {
+      && !path.startsWith('/member/signatory/')
+      && !path.startsWith('/member/polls')
+      && !path.startsWith('/admin/polls')) {
       const session = await currentSession(request, env)
       if (session?.role === 'member' && path.startsWith('/member/')) {
         const revision = await env.DB.prepare(

@@ -68,12 +68,12 @@ export async function handleAdminFinances(path, request, session, db) {
     const results = await db.batch([
       db.prepare(`
         INSERT INTO loan_repayments (loan_id, admin_id, amount, description)
-        SELECT ?, ?, ?, ? WHERE (SELECT outstanding_balance FROM member_loans WHERE id = ?) >= ?
-      `).bind(loanId, session.adminId, amount, description, loanId, amount - 0.001),
+        SELECT ?, ?, ?, ? WHERE (SELECT ROUND(outstanding_balance, 2) FROM member_loans WHERE id = ?) = ROUND(?, 2)
+      `).bind(loanId, session.adminId, amount, description, loanId, loan.balance),
       db.prepare(`
         UPDATE member_loans SET outstanding_balance = ?, status = ?
-        WHERE id = ? AND outstanding_balance >= ?
-      `).bind(balance, balance === 0 ? 'paid' : 'active', loanId, amount - 0.001),
+        WHERE id = ? AND ROUND(outstanding_balance, 2) = ROUND(?, 2)
+      `).bind(balance, balance === 0 ? 'paid' : 'active', loanId, loan.balance),
     ])
     if (!results[0].meta.changes || !results[1].meta.changes) {
       throw new ApiError('Payment exceeds the current outstanding balance.', 409)
@@ -90,10 +90,17 @@ export async function handleAdminFinances(path, request, session, db) {
     if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) throw new ApiError('Enter a valid repayment amount.')
     if (description.length > 120) throw new ApiError('Description must be 120 characters or fewer.')
     const repayment = await db.prepare(`
-      SELECT r.id, r.loan_id AS loanId, r.amount, l.outstanding_balance AS outstandingBalance
-      FROM loan_repayments r JOIN member_loans l ON l.id = r.loan_id WHERE r.id = ?
+      SELECT r.id, r.loan_id AS loanId, r.amount, l.outstanding_balance AS outstandingBalance,
+        m.account_status AS accountStatus
+      FROM loan_repayments r
+      JOIN member_loans l ON l.id = r.loan_id
+      JOIN members m ON m.id = l.member_id
+      WHERE r.id = ?
     `).bind(repaymentId).first()
     if (!repayment) throw new ApiError('Repayment record was not found.', 404)
+    if (repayment.accountStatus === 'terminated') {
+      throw new ApiError('Repayment records for a terminated member cannot be edited.', 409)
+    }
     const nextBalance = Math.round((repayment.outstandingBalance + repayment.amount - amount) * 100) / 100
     if (nextBalance < -0.001) throw new ApiError('Repayment amount cannot exceed the loan total.')
     const balance = Math.max(0, nextBalance)
@@ -124,7 +131,7 @@ export async function handleAdminFinances(path, request, session, db) {
   if (path === '/admin/dividends' && method === 'POST') {
     const body = await readJson(request)
     const memberId = Number(body.memberId)
-    const amount = Number(body.amount)
+    const amount = Math.round(Number(body.amount) * 100) / 100
     const financialPeriod = typeof body.financialPeriod === 'string' ? body.financialPeriod.trim() : ''
     const description = typeof body.description === 'string' ? body.description.trim() : ''
     if (!Number.isInteger(memberId) || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) {
@@ -166,7 +173,7 @@ export async function handleAdminFinances(path, request, session, db) {
     const body = await readJson(request)
     const memberId = Number(body.memberId)
     const entryType = body.entryType
-    const amount = Number(body.amount)
+    const amount = Math.round(Number(body.amount) * 100) / 100
     const description = typeof body.description === 'string' ? body.description.trim() : ''
     if (!Number.isInteger(memberId) || entryType !== 'deposit') {
       throw new ApiError('Savings entries can only be deposits. Members use loans for borrowing.')
@@ -175,12 +182,22 @@ export async function handleAdminFinances(path, request, session, db) {
       throw new ApiError('Enter an amount greater than zero.')
     }
     if (description.length > 120) throw new ApiError('Description must be 120 characters or fewer.')
-    const member = await db.prepare('SELECT id FROM members WHERE id = ?').bind(memberId).first()
+    const member = await db.prepare('SELECT id, account_status AS accountStatus FROM members WHERE id = ?').bind(memberId).first()
     if (!member) throw new ApiError('Member account was not found.', 404)
-    await db.prepare(`
-      INSERT INTO savings_transactions (member_id, entry_type, amount, description)
-      VALUES (?, 'deposit', ?, ?)
-    `).bind(memberId, amount, description || 'Savings deposit').run()
+    if (member.accountStatus !== 'approved') {
+      throw new ApiError('Savings deposits can only be recorded for approved active members.', 409)
+    }
+    await db.batch([
+      db.prepare(`
+        INSERT INTO savings_transactions (member_id, entry_type, amount, description)
+        VALUES (?, 'deposit', ?, ?)
+      `).bind(memberId, amount, description || 'Savings deposit'),
+      db.prepare('UPDATE sync_revisions SET revision = revision + 1 WHERE id = 1'),
+      db.prepare(`
+        INSERT INTO member_sync_revisions (member_id, revision) VALUES (?, 1)
+        ON CONFLICT(member_id) DO UPDATE SET revision = revision + 1
+      `).bind(memberId),
+    ])
     const balance = await db.prepare(`
       SELECT COALESCE(SUM(CASE WHEN entry_type = 'deposit' THEN amount ELSE -amount END), 0) AS balance
       FROM savings_transactions WHERE member_id = ?
@@ -196,23 +213,81 @@ export async function handleAdminFinances(path, request, session, db) {
     const description = typeof body.description === 'string' ? body.description.trim() : ''
     if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000_000) throw new ApiError('Enter a valid savings amount.')
     if (description.length > 120) throw new ApiError('Description must be 120 characters or fewer.')
-    const result = await db.prepare(`UPDATE savings_transactions SET amount = ?, description = ?
-      WHERE id = ? AND entry_type = 'deposit'`).bind(amount, description, savingsId).run()
-    if (!result.meta.changes) {
-      const record = await db.prepare('SELECT id FROM savings_transactions WHERE id = ?').bind(savingsId).first()
-      throw new ApiError(record ? 'Only deposit records can be edited here.' : 'Savings record was not found.', record ? 409 : 404)
+    const existing = await db.prepare(`
+      SELECT s.id, s.member_id AS memberId, s.entry_type AS entryType, s.amount,
+        m.account_status AS accountStatus,
+        COALESCE((SELECT SUM(CASE WHEN st.entry_type = 'deposit' THEN st.amount ELSE -st.amount END)
+          FROM savings_transactions st WHERE st.member_id = s.member_id), 0) AS savingsBalance,
+        COALESCE((SELECT SUM(l.outstanding_balance)
+          FROM member_loans l WHERE l.member_id = s.member_id AND l.outstanding_balance > 0), 0) AS activeLoanBalance,
+        COALESCE((SELECT SUM(a.requested_amount * 1.1)
+          FROM loan_applications a WHERE a.member_id = s.member_id AND a.status IN ('pending', 'approved')), 0) AS pendingLoanAmount
+      FROM savings_transactions s
+      JOIN members m ON m.id = s.member_id
+      WHERE s.id = ?
+    `).bind(savingsId).first()
+    if (!existing) throw new ApiError('Savings record was not found.', 404)
+    if (existing.entryType !== 'deposit') throw new ApiError('Only deposit records can be edited here.', 409)
+    if (existing.accountStatus === 'terminated') {
+      throw new ApiError('Savings records for a terminated member cannot be edited.', 409)
+    }
+    const nextSavingsBalance = Math.round((Number(existing.savingsBalance) - Number(existing.amount) + amount) * 100) / 100
+    const securedTotal = Math.round((Number(existing.activeLoanBalance) + Number(existing.pendingLoanAmount)) * 100) / 100
+    if (nextSavingsBalance < -0.001 || (securedTotal > 0 && nextSavingsBalance + 0.001 < securedTotal)) {
+      throw new ApiError('Cannot reduce savings below zero or below amounts securing active/pending loans.', 409)
+    }
+    const results = await db.batch([
+      db.prepare("UPDATE savings_transactions SET amount = ?, description = ? WHERE id = ? AND entry_type = 'deposit' AND amount = ?")
+        .bind(amount, description, savingsId, existing.amount),
+      db.prepare('UPDATE sync_revisions SET revision = revision + 1 WHERE id = 1'),
+      db.prepare(`
+        INSERT INTO member_sync_revisions (member_id, revision) VALUES (?, 1)
+        ON CONFLICT(member_id) DO UPDATE SET revision = revision + 1
+      `).bind(existing.memberId),
+    ])
+    if (!results[0].meta.changes) {
+      throw new ApiError('This savings record changed while you were editing it. Reload and try again.', 409)
     }
     return json({ message: 'Savings record updated.' })
   }
 
   const deleteSavings = path.match(/^\/admin\/savings\/(\d+)$/)
   if (deleteSavings && method === 'DELETE') {
-    const result = await db.prepare("DELETE FROM savings_transactions WHERE id = ? AND entry_type = 'deposit'")
-      .bind(Number(deleteSavings[1])).run()
-    if (!result.meta.changes) {
-      const record = await db.prepare('SELECT id FROM savings_transactions WHERE id = ?')
-        .bind(Number(deleteSavings[1])).first()
-      throw new ApiError(record ? 'Only deposit records can be deleted here.' : 'Savings record was not found.', record ? 409 : 404)
+    const savingsId = Number(deleteSavings[1])
+    const existing = await db.prepare(`
+      SELECT s.id, s.member_id AS memberId, s.entry_type AS entryType, s.amount,
+        m.account_status AS accountStatus,
+        COALESCE((SELECT SUM(CASE WHEN st.entry_type = 'deposit' THEN st.amount ELSE -st.amount END)
+          FROM savings_transactions st WHERE st.member_id = s.member_id), 0) AS savingsBalance,
+        COALESCE((SELECT SUM(l.outstanding_balance)
+          FROM member_loans l WHERE l.member_id = s.member_id AND l.outstanding_balance > 0), 0) AS activeLoanBalance,
+        COALESCE((SELECT SUM(a.requested_amount * 1.1)
+          FROM loan_applications a WHERE a.member_id = s.member_id AND a.status IN ('pending', 'approved')), 0) AS pendingLoanAmount
+      FROM savings_transactions s
+      JOIN members m ON m.id = s.member_id
+      WHERE s.id = ?
+    `).bind(savingsId).first()
+    if (!existing) throw new ApiError('Savings record was not found.', 404)
+    if (existing.entryType !== 'deposit') throw new ApiError('Only deposit records can be deleted here.', 409)
+    if (existing.accountStatus === 'terminated') {
+      throw new ApiError('Savings records for a terminated member cannot be deleted.', 409)
+    }
+    const nextSavingsBalance = Math.round((Number(existing.savingsBalance) - Number(existing.amount)) * 100) / 100
+    const securedTotal = Math.round((Number(existing.activeLoanBalance) + Number(existing.pendingLoanAmount)) * 100) / 100
+    if (nextSavingsBalance < -0.001 || (securedTotal > 0 && nextSavingsBalance + 0.001 < securedTotal)) {
+      throw new ApiError('Cannot delete savings needed to cover withdrawals or secure active/pending loans.', 409)
+    }
+    const results = await db.batch([
+      db.prepare("DELETE FROM savings_transactions WHERE id = ? AND entry_type = 'deposit' AND amount = ?")
+        .bind(savingsId, existing.amount),
+      db.prepare('UPDATE sync_revisions SET revision = revision + 1 WHERE id = 1'),
+      db.prepare(`
+        INSERT INTO member_sync_revisions (member_id, revision) VALUES (?, 1)
+        ON CONFLICT(member_id) DO UPDATE SET revision = revision + 1
+      `).bind(existing.memberId),
+    ])
+    if (!results[0].meta.changes) {
+      throw new ApiError('This savings record changed while you were deleting it. Reload and try again.', 409)
     }
     return json({ message: 'Savings record deleted.' })
   }

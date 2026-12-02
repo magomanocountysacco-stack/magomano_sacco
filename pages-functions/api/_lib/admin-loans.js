@@ -7,12 +7,12 @@ export async function handleAdminLoans(path, request, session, db) {
   if (path === '/admin/loans' && method === 'POST') {
     const body = await readJson(request)
     const memberId = Number(body.memberId)
-    const principalAmount = Number(body.principalAmount)
+    const principalAmount = Math.round(Number(body.principalAmount) * 100) / 100
     const repaymentMonths = Number(body.repaymentMonths)
     const purpose = typeof body.purpose === 'string' ? body.purpose.trim() : ''
     if (!Number.isInteger(memberId) || memberId < 1) throw new ApiError('Choose a member for this loan.')
-    if (!Number.isFinite(principalAmount) || principalAmount <= 0 || principalAmount > 100000000) {
-      throw new ApiError('Enter a valid loan amount.')
+    if (!Number.isFinite(principalAmount) || principalAmount < 2000 || principalAmount > 100000000) {
+      throw new ApiError('Enter a loan amount of at least KES 2,000.')
     }
     if (!Number.isInteger(repaymentMonths) || repaymentMonths < 1 || repaymentMonths > 120) {
       throw new ApiError('Repayment term must be between 1 and 120 months.')
@@ -33,13 +33,35 @@ export async function handleAdminLoans(path, request, session, db) {
     const totalRepayable = Math.round(principalAmount * 1.1 * 100) / 100
     const reference = `LN-${Date.now()}-${randomBytes(4).toString('hex').toUpperCase()}`
     const disbursementMessage = 'Issued directly by an administrator.'
-    const results = await db.batch([
+    const pendingRows = await db.prepare(`
+      SELECT id, remaining_amount AS remainingAmount, paid_at AS paidAt
+      FROM unallocated_loan_payments
+      WHERE member_id = ? AND remaining_amount > 0
+      ORDER BY paid_at ASC, id ASC
+    `).bind(memberId).all()
+    let loanBalance = totalRepayable
+    const pendingAllocations = []
+    for (const payment of pendingRows.results) {
+      if (loanBalance <= 0) break
+      const allocated = Math.min(loanBalance, Number(payment.remainingAmount))
+      if (allocated <= 0) continue
+      loanBalance = Math.max(0, Math.round((loanBalance - allocated) * 100) / 100)
+      pendingAllocations.push({
+        id: payment.id,
+        paidAt: payment.paidAt,
+        originalRemainingAmount: Number(payment.remainingAmount),
+        remainingAmount: Math.round((Number(payment.remainingAmount) - allocated) * 100) / 100,
+        allocated,
+      })
+    }
+    const loanStatus = loanBalance === 0 ? 'paid' : 'active'
+    const statements = [
       db.prepare(`
         INSERT INTO member_loans (
           member_id, loan_reference, principal_amount, interest_rate, repayment_months,
           total_repayable, outstanding_balance, status, issued_at, security_type
         )
-        SELECT ?, ?, ?, 10, ?, ?, ?, 'active', CURRENT_TIMESTAMP, 'savings'
+        SELECT ?, ?, ?, 10, ?, ?, ?, ?, CURRENT_TIMESTAMP, 'savings'
         WHERE ? <= MAX(0,
           COALESCE((SELECT SUM(CASE WHEN entry_type = 'deposit' THEN amount ELSE -amount END)
             FROM savings_transactions WHERE member_id = ?), 0)
@@ -49,7 +71,7 @@ export async function handleAdminLoans(path, request, session, db) {
             WHERE member_id = ? AND status IN ('pending', 'approved')), 0)
         ) * 0.9
       `).bind(memberId, reference, principalAmount, repaymentMonths, totalRepayable,
-        totalRepayable, principalAmount, memberId, memberId, memberId),
+        loanBalance, loanStatus, principalAmount, memberId, memberId, memberId),
       db.prepare(`
         INSERT INTO loan_applications (
           member_id, requested_amount, repayment_months, purpose, status, applied_at,
@@ -63,7 +85,23 @@ export async function handleAdminLoans(path, request, session, db) {
       `).bind(memberId, principalAmount, repaymentMonths, purpose, member.bankName ?? '',
         member.bankBranch ?? '', member.bankAccountName ?? '', member.bankAccountNumber ?? '',
         reference, disbursementMessage, reference),
-    ])
+    ]
+    for (const payment of pendingAllocations) {
+      statements.push(db.prepare(`
+        INSERT INTO loan_repayments (loan_id, admin_id, amount, description, paid_at)
+        SELECT l.id, ?, ?, 'Loan repayment', ? FROM member_loans l
+        WHERE l.loan_reference = ? AND EXISTS (
+          SELECT 1 FROM unallocated_loan_payments p
+          WHERE p.id = ? AND p.remaining_amount = ?
+        )
+      `).bind(session.adminId, payment.allocated, payment.paidAt, reference,
+        payment.id, payment.originalRemainingAmount))
+      statements.push(db.prepare(`
+        UPDATE unallocated_loan_payments SET remaining_amount = ?
+        WHERE id = ? AND remaining_amount = ?
+      `).bind(payment.remainingAmount, payment.id, payment.originalRemainingAmount))
+    }
+    const results = await db.batch(statements)
     if (!results[0].meta.changes || !results[1].meta.changes) {
       throw new ApiError('Loan issuance blocked: available savings changed or the loan could not be recorded.', 409)
     }
@@ -162,7 +200,7 @@ export async function handleAdminLoans(path, request, session, db) {
   if (editApplication && method === 'PUT') {
     const applicationId = Number(editApplication[1])
     const body = await readJson(request)
-    const requestedAmount = Number(body.requestedAmount)
+    const requestedAmount = Math.round(Number(body.requestedAmount) * 100) / 100
     const repaymentMonths = Number(body.repaymentMonths)
     const purpose = typeof body.purpose === 'string' ? body.purpose.trim() : ''
     if (!Number.isFinite(requestedAmount) || requestedAmount < 2000 || requestedAmount > 100000000) {
@@ -174,17 +212,48 @@ export async function handleAdminLoans(path, request, session, db) {
     if (purpose.length < 3 || purpose.length > 500) {
       throw new ApiError('Loan purpose must be between 3 and 500 characters.')
     }
+    const existing = await db.prepare(`
+      SELECT id, member_id AS memberId, status,
+        payout_bank_name AS payoutBankName, payout_bank_branch AS payoutBankBranch,
+        payout_account_name AS payoutAccountName, payout_account_number AS payoutAccountNumber,
+        electronic_signature_name AS electronicSignatureName,
+        electronically_signed_at AS electronicallySignedAt
+      FROM loan_applications WHERE id = ?
+    `).bind(applicationId).first()
+    if (!existing) throw new ApiError('Loan application was not found.', 404)
+    if (existing.status !== 'pending') throw new ApiError('Only pending loan applications can be edited.', 409)
+
+    const nextHash = loanApplicationHash({
+      id: existing.id,
+      memberId: existing.memberId,
+      requestedAmount,
+      repaymentMonths,
+      purpose,
+      payoutBankName: existing.payoutBankName ?? '',
+      payoutBankBranch: existing.payoutBankBranch ?? '',
+      payoutAccountName: existing.payoutAccountName ?? '',
+      payoutAccountNumber: existing.payoutAccountNumber ?? '',
+      electronicSignatureName: existing.electronicSignatureName ?? '',
+      electronicallySignedAt: existing.electronicallySignedAt ?? null,
+    })
     const result = await db.prepare(`
       UPDATE loan_applications
-      SET requested_amount = ?, repayment_months = ?, purpose = ?
+      SET requested_amount = ?, repayment_months = ?, purpose = ?, security_hash = ?
       WHERE id = ? AND status = 'pending'
-    `).bind(requestedAmount, repaymentMonths, purpose, applicationId).run()
+        AND ? <= CAST(MAX(0,
+          COALESCE((SELECT SUM(CASE WHEN entry_type = 'deposit' THEN amount ELSE -amount END)
+            FROM savings_transactions WHERE member_id = ?), 0)
+          - COALESCE((SELECT SUM(outstanding_balance)
+            FROM member_loans WHERE member_id = ? AND outstanding_balance > 0), 0)
+          - COALESCE((SELECT SUM(requested_amount * 1.1) FROM loan_applications
+            WHERE member_id = ? AND status IN ('pending', 'approved') AND id != ?), 0)
+        ) * 0.9 * 100 AS INTEGER) / 100.0
+    `).bind(
+      requestedAmount, repaymentMonths, purpose, nextHash, applicationId,
+      requestedAmount, existing.memberId, existing.memberId, existing.memberId, applicationId,
+    ).run()
     if (!result.meta.changes) {
-      const application = await db.prepare('SELECT status FROM loan_applications WHERE id = ?')
-        .bind(applicationId).first()
-      throw new ApiError(application
-        ? 'Only pending loan applications can be edited.'
-        : 'Loan application was not found.', application ? 409 : 404)
+      throw new ApiError('Updated amount exceeds the member’s available borrowing limit or the application is no longer pending.', 409)
     }
     return json({ message: 'Loan application updated.' })
   }

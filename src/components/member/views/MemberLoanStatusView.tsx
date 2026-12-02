@@ -14,6 +14,7 @@ interface MemberLoanStatusViewProps {
   setView: (view: MemberView) => void
   applicationsPage?: StatementState<MemberLoanApplication>
   setApplicationsPage?: Dispatch<SetStateAction<StatementState<MemberLoanApplication>>>
+  dataRefreshKey?: number
 }
 
 function applicationStatus(status: MemberLoanApplication['status']) {
@@ -27,6 +28,7 @@ export function MemberLoanStatusView({
   setView,
   applicationsPage,
   setApplicationsPage,
+  dataRefreshKey = 0,
 }: MemberLoanStatusViewProps) {
   const [internalState, setInternalState] = useState<StatementState<MemberLoanApplication>>({
     items: [],
@@ -73,7 +75,7 @@ export function MemberLoanStatusView({
       })
 
     return () => controller.abort()
-  }, [state.page, state.filters])
+  }, [state.page, state.filters, setState, dataRefreshKey])
 
   function changePage(page: number) {
     setState((current) => ({ ...current, page, loading: true }))

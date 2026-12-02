@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react'
-import { Activity, BadgeCheck, Clock3, FileText, HandCoins, KeyRound, LogOut, Menu, PiggyBank, RefreshCw, UserRound, Wallet, X } from 'lucide-react'
+import { Activity, BadgeCheck, Clock3, FileText, HandCoins, KeyRound, LogOut, Menu, PiggyBank, RefreshCw, UserRound, Vote, Wallet, X } from 'lucide-react'
 import type { MemberView } from '../../types'
 import countyLogo from '../../../Logo.webp'
 
@@ -30,7 +30,16 @@ export function MemberHeader({
 }: MemberHeaderProps) {
   return (
     <header className="dashboard-header">
-      <a className="dashboard-brand brand" href="/" aria-label="Magomano County Sacco dashboard">
+      <a
+        className="dashboard-brand brand"
+        href="#overview"
+        aria-label="Magomano County Sacco dashboard"
+        onClick={(event) => {
+          event.preventDefault()
+          setView('overview')
+          setMenuOpen(false)
+        }}
+      >
         <img className="member-nav-logo" src={countyLogo} alt="County Supermarket" />
         <span className="brand-name">
           Magomano<span>County Sacco</span>
@@ -87,6 +96,14 @@ export function MemberHeader({
           onClick={() => setView('activity')}
         >
           <Activity size={17} /> Activity
+        </button>
+        <button
+          type="button"
+          aria-current={view === 'polls' ? 'page' : undefined}
+          className={view === 'polls' ? 'active' : ''}
+          onClick={() => setView('polls')}
+        >
+          <Vote size={17} /> Polls
         </button>
         <button
           type="button"
@@ -159,6 +176,9 @@ export function MemberHeader({
             </button>
             <button type="button" aria-current={view === 'activity' ? 'page' : undefined} onClick={() => { setView('activity'); setMenuOpen(false) }}>
               <Activity size={17} /> Activity and statements
+            </button>
+            <button type="button" aria-current={view === 'polls' ? 'page' : undefined} onClick={() => { setView('polls'); setMenuOpen(false) }}>
+              <Vote size={17} /> Member polls
             </button>
             <button type="button" aria-current={view === 'account-info' ? 'page' : undefined} onClick={() => { setView('account-info'); setMenuOpen(false) }}>
               <UserRound size={17} /> Account info

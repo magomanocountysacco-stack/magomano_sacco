@@ -9,6 +9,7 @@ import {
   RefreshCcw,
   ShieldAlert,
   UsersRound,
+  Vote,
   WalletCards,
 } from 'lucide-react'
 import { AnimatedFigure } from '../AnimatedFigure'
@@ -45,6 +46,7 @@ export function AdminSidebar({
     { section: 'savings', label: 'Savings Ledger', Icon: WalletCards },
     { section: 'charges', label: 'Admin Charges', Icon: HandCoins },
     { section: 'notifications', label: 'Push Notifications', Icon: Bell },
+    { section: 'polls', label: 'Member Polls', Icon: Vote },
     { section: 'bulk', label: 'Bulk Statements', Icon: FileSpreadsheet },
     { section: 'terms', label: 'Terms & Conditions', Icon: FileText },
   ]

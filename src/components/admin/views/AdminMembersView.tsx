@@ -37,6 +37,7 @@ interface AdminMembersViewProps {
   removeMember: (member: AdminMember) => Promise<void>
   onCreateMember: (input: AdminMemberCreate) => Promise<boolean>
   reviewingId: string | null
+  refreshKey?: number
   onRefresh: () => Promise<void>
 }
 
@@ -57,6 +58,7 @@ export function AdminMembersView({
   removeMember,
   onCreateMember,
   reviewingId,
+  refreshKey = 0,
   onRefresh,
 }: AdminMembersViewProps) {
   const [showCreateForm, setShowCreateForm] = useState(false)
@@ -90,7 +92,7 @@ export function AdminMembersView({
 
   useEffect(() => {
     void loadPendingProfileChanges()
-  }, [])
+  }, [refreshKey])
 
   async function handleApproveProfileChange(id: number) {
     setWorkingChangeId(id)
@@ -126,6 +128,7 @@ export function AdminMembersView({
       setRejectingChangeId(null)
       setRejectNote('')
       await loadPendingProfileChanges()
+      await onRefresh()
     } catch (e) {
       setProfileActionError(e instanceof Error ? e.message : 'Failed to reject change.')
     } finally {
@@ -289,14 +292,16 @@ export function AdminMembersView({
                 </div>
 
                 <div className="pending-change-fields">
-                  {Object.entries(change.changes).filter(([, v]) => v).map(([key, val]) => (
-                    <div key={key} className="pending-change-field">
-                      <span className="pending-field-key">
-                        {key.replace(/([A-Z])/g, ' $1').replace(/^./, (str) => str.toUpperCase())}
-                      </span>
-                      <span className="pending-field-value">{val}</span>
-                    </div>
-                  ))}
+                  {Object.entries(change.changes)
+                    .filter(([key, val]) => (val ?? '') !== (change.current?.[key] ?? ''))
+                    .map(([key, val]) => (
+                      <div key={key} className="pending-change-field">
+                        <span className="pending-field-key">
+                          {key.replace(/([A-Z])/g, ' $1').replace(/^./, (str) => str.toUpperCase())}
+                        </span>
+                        <span className="pending-field-value">{val || '— (cleared)'}</span>
+                      </div>
+                    ))}
                 </div>
 
                 <div className="pending-change-actions">

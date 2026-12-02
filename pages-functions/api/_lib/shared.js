@@ -81,13 +81,22 @@ export async function readJson(request) {
 export async function currentSession(request, env) {
   const token = getCookie(request, SESSION_COOKIE)
   if (!token) return null
-  return env.DB.prepare(`
+  const session = await env.DB.prepare(`
     SELECT s.token_hash AS tokenHash, s.role, s.member_id AS memberId,
-      s.admin_id AS adminId, s.expires_at AS expiresAt, a.role AS adminRole
+      s.admin_id AS adminId, s.expires_at AS expiresAt, a.role AS adminRole,
+      a.member_id AS linkedMemberId, m.account_status AS memberAccountStatus
     FROM sessions s
     LEFT JOIN admins a ON a.id = s.admin_id
+    LEFT JOIN members m ON m.id = COALESCE(s.member_id, a.member_id)
     WHERE s.token_hash = ? AND s.expires_at > ?
   `).bind(await sha256(token), Math.floor(Date.now() / 1000)).first()
+  if (!session) return null
+  if (session.role === 'member' && session.memberAccountStatus !== 'approved') return null
+  if (session.role === 'admin' && session.linkedMemberId !== null && session.linkedMemberId !== undefined
+    && session.memberAccountStatus !== 'approved') {
+    return null
+  }
+  return session
 }
 
 export async function requireRole(request, env, role) {
@@ -136,6 +145,9 @@ export async function loginSession(env, request, body, role, row) {
     throw new ApiError(row.account_status === 'pending'
       ? 'Your account is waiting for SACCO administrator approval.'
       : 'Your account is not approved for sign-in. Please contact the SACCO.', 403)
+  }
+  if (role === 'admin' && row.member_id !== null && row.member_id !== undefined && row.member_account_status !== 'approved') {
+    throw new ApiError('Your linked member account is not approved for sign-in. Please contact the SACCO.', 403)
   }
 
   const response = json(role === 'admin'

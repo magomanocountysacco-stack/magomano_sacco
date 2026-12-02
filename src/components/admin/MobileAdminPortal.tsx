@@ -12,6 +12,7 @@ import { AdminSavingsView } from './views/AdminSavingsView'
 import { AdminChargesView } from './views/AdminChargesView'
 import { AdminTermsView } from './views/AdminTermsView'
 import { AdminNotificationsView } from './views/AdminNotificationsView'
+import { AdminPollsView } from './views/AdminPollsView'
 import { AdminAuthorizationsView } from './views/AdminAuthorizationsView'
 import { AdminBulkImportView } from './views/AdminBulkImportView'
 import { MemberProfileDrawer } from './modals/MemberProfileDrawer'
@@ -270,7 +271,8 @@ export function MobileAdminPortal({
             onReviewMember={onReviewMember}
             removeMember={ui.removeMember}
             reviewingId={reviewingId}
-              onRefresh={onRefresh}
+            refreshKey={statementRefreshKey}
+            onRefresh={onRefresh}
           />
         )}
 
@@ -327,11 +329,13 @@ export function MobileAdminPortal({
           />
         )}
 
-        {view === 'authorizations' && <AdminAuthorizationsView onRefresh={onRefresh} />}
+        {view === 'authorizations' && <AdminAuthorizationsView refreshKey={statementRefreshKey} onRefresh={onRefresh} />}
 
-        {view === 'charges' && <AdminChargesView members={members} onRefresh={onRefresh} />}
+        {view === 'charges' && <AdminChargesView members={members} refreshKey={statementRefreshKey} onRefresh={onRefresh} />}
 
-        {view === 'notifications' && <AdminNotificationsView members={members} />}
+        {view === 'notifications' && <AdminNotificationsView members={members} refreshKey={statementRefreshKey} />}
+
+        {view === 'polls' && <AdminPollsView refreshKey={statementRefreshKey} onRefresh={onRefresh} />}
 
         {view === 'bulk' && <AdminBulkImportView onImported={onRefresh} />}
 

@@ -49,9 +49,15 @@ export function AdminTermsView({
   const [popupTargetType, setPopupTargetType] = useState<'all' | 'member'>('all')
   const [popupTargetMemberIds, setPopupTargetMemberIds] = useState<number[]>([])
   const [memberSearch, setMemberSearch] = useState('')
+  const [popupError, setPopupError] = useState('')
 
   async function createPopupMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    setPopupError('')
+    if (popupTargetType === 'member' && popupTargetMemberIds.length === 0) {
+      setPopupError('Select at least one approved member for this login pop-up message.')
+      return
+    }
     const created = await onCreatePopupMessage({
       title: popupTitle.trim(),
       body: popupBody.trim(),
@@ -149,6 +155,7 @@ export function AdminTermsView({
               <ArrowRight size={18} />
             </button>
           </div>
+          {popupError && <p className="form-message error" role="alert">{popupError}</p>}
         </form>
 
         <div className="member-popup-list">

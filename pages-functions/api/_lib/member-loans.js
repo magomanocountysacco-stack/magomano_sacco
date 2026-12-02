@@ -14,7 +14,7 @@ function standardizeName(value) {
 
 async function applyForLoan(request, session, env) {
   const body = await readJson(request)
-  const requestedAmount = Number(body.requestedAmount)
+  const requestedAmount = Math.round(Number(body.requestedAmount) * 100) / 100
   const repaymentMonths = Number(body.repaymentMonths)
   const purpose = typeof body.purpose === 'string' ? body.purpose.trim() : ''
   const payoutAccount = body.payoutAccount

@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   UsersRound,
+  Vote,
   WalletCards,
   X,
 } from 'lucide-react'
@@ -108,6 +109,12 @@ export function MobileAdminDrawer({
       label: 'Push Notifications',
       subtitle: 'Broadcast notifications to members',
       Icon: Bell,
+    },
+    {
+      section: 'polls',
+      label: 'Member Polls',
+      subtitle: 'Create & manage anonymous member polls',
+      Icon: Vote,
     },
     {
       section: 'bulk',

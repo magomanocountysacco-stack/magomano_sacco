@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { ApiError, hashPassword, json, readJson } from './shared.js'
 
 async function memberProfile(request, session, env) {
@@ -38,9 +38,16 @@ async function memberProfile(request, session, env) {
   }
   if (values.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)) throw new ApiError('Enter a valid email address, or leave it blank.')
   // Cancel any existing pending change for this member, then insert new one
-  await env.DB.prepare(`UPDATE pending_profile_changes SET status='cancelled' WHERE member_id=? AND status='pending'`).bind(session.memberId).run()
-  await env.DB.prepare(`INSERT INTO pending_profile_changes (member_id, changes_json) VALUES (?, ?)`)
-    .bind(session.memberId, JSON.stringify(values)).run()
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE pending_profile_changes SET status='cancelled' WHERE member_id=? AND status='pending'`).bind(session.memberId),
+    env.DB.prepare(`INSERT INTO pending_profile_changes (member_id, changes_json) VALUES (?, ?)`)
+      .bind(session.memberId, JSON.stringify(values)),
+    env.DB.prepare('UPDATE sync_revisions SET revision = revision + 1 WHERE id = 1'),
+    env.DB.prepare(`
+      INSERT INTO member_sync_revisions (member_id, revision) VALUES (?, 1)
+      ON CONFLICT(member_id) DO UPDATE SET revision = revision + 1
+    `).bind(session.memberId),
+  ])
   return json({ message: 'Your changes have been submitted for admin review. They will take effect once approved.' })
 }
 
@@ -49,6 +56,7 @@ async function changePassword(request, session, env) {
   const body = await readJson(request)
   const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : ''
   const newPassword = typeof body.newPassword === 'string' ? body.newPassword : ''
+  if (!currentPassword || currentPassword.length > 256) throw new ApiError('Current password is incorrect.', 401)
   if (newPassword.length < 8 || newPassword.length > 256) throw new ApiError('New password must be 8 to 256 characters.')
   const member = await env.DB.prepare('SELECT password_salt, password_hash FROM members WHERE id=?').bind(session.memberId).first()
   if (!member) throw new ApiError('Member account was not found.', 404)
@@ -56,9 +64,18 @@ async function changePassword(request, session, env) {
   const expected = Buffer.from(member.password_hash, 'hex')
   if (submitted.length !== expected.length || !timingSafeEqual(submitted, expected)) throw new ApiError('Current password is incorrect.', 401)
   const salt = randomBytes(16).toString('hex')
-  await env.DB.prepare('UPDATE members SET password_salt=?, password_hash=? WHERE id=?')
-    .bind(salt, hashPassword(newPassword, salt), session.memberId).run()
-  await env.DB.prepare('DELETE FROM sessions WHERE member_id=? AND token_hash != ?').bind(session.memberId, session.tokenHash).run()
+  const nextPasswordHash = hashPassword(newPassword, salt)
+  await env.DB.batch([
+    env.DB.prepare('UPDATE members SET password_salt=?, password_hash=? WHERE id=?')
+      .bind(salt, nextPasswordHash, session.memberId),
+    env.DB.prepare('UPDATE admins SET password_salt=?, password_hash=? WHERE member_id=?')
+      .bind(salt, nextPasswordHash, session.memberId),
+    env.DB.prepare(`
+      DELETE FROM sessions WHERE token_hash != ? AND (
+        member_id = ? OR admin_id IN (SELECT id FROM admins WHERE member_id = ?)
+      )
+    `).bind(session.tokenHash, session.memberId, session.memberId),
+  ])
   return json({ message: 'Password changed. Other signed-in sessions were signed out.' })
 }
 
